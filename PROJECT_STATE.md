@@ -27,7 +27,13 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - Essais isolés dans `.local`. Après quatre époques sur 180 donnes de démonstration produites par le bot, précision de validation des cartes de 53,7 à 69,9 % sur 605 décisions. Norme du changement des paramètres 7,56. 128 donnes de PPO sur GPU puis 64 sur CPU, poids identiques au transfert, évolution de norme 0,282 sur CPU. Aucune conclusion de supériorité sur ces petits échantillons.
 - Mesure exploratoire locale en FP32, mini-lots de 1 024, médiane des trois derniers lots sur quatre hors démarrage. 32, 96 et 192 tables donnent respectivement 158, 198 et 171 donnes/s sur CPU, 108, 171 et 201 sur GTX. Débit dépendant des positions, du profil et de la machine.
 
+## Parcours Windows et table
+
+- 58 tests. Installation sur F: via INSTALLER, 1 024 démonstrations (797, 120 et 107 donnes par ensemble), 22 397 décisions libres d’entraînement, six époques puis 1 536 + 768 donnes PPO par les lanceurs. Sauvegarde locale dans `runs/principal`, étape 690, 18 parties complètes réparties parmi les tables en cours. Le champion de sélection reste la génération zéro.
+- EVALUER sur les six profils et cinq adversaires à 150 paires. Réseau actuel romand contre aléatoire +62,89 points par donne, contre simple +17,57, contre heuristique −0,08 avec IC 95 % [−4,34, +4,18]. Résultats archivés localement dans `runs/principal/mesures.jsonl`. Deux processus de collecte CPU testés dans un dossier séparé, reprise sur GPU.
+- Dans Chrome sans fenêtre, partie courte à six contrats puis partie romande à 1 000 points en dix donnes (1 059 contre 1 111). 90 cartes à la place humaine pilotées par le script. Redémarrage en profil strict, collecte de test temporaire et tableau de bord contrôlés. Artefacts locaux sous `.local/verification`.
+
 ## Prochaines étapes
 
-3. Commandes, interface, suivi, lanceurs et transfert RunPod.
+3. Finaliser le transfert et la supervision RunPod, vérifier localement sans location.
 4. Vérification finale des parcours et limites. L’entraînement intensif revient à l’utilisateur.

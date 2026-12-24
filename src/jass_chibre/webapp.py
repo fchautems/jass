@@ -1,13 +1,21 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+import random
+import threading
+import uuid
+import webbrowser
+from dataclasses import dataclass, field, replace
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .bots import choose_first_trump, play_bot_turn
+from .actions import CARD_ID, CONTRACTS, apply_action
+from .bots import BOT_NAMES, bot_action
 from .engine import CompletedTrick, DealState, GameState
-from .model import Card, Rank, Suit, Team, TrumpChoice
+from .model import Card, Contract, NoTrump, Rank, Suit, Team, TrumpChoice
+from .options import PROFILES
 
 HUMAN_PLAYER = 0
 
@@ -16,12 +24,16 @@ SUIT_SYMBOLS = {
     Suit.DIAMONDS: "♦",
     Suit.SPADES: "♠",
     Suit.CLUBS: "♣",
+    NoTrump.OBENABE: "↑",
+    NoTrump.UNDENUFE: "↓",
 }
 SUIT_LABELS = {
     Suit.HEARTS: "Cœur",
     Suit.DIAMONDS: "Carreau",
     Suit.SPADES: "Pique",
     Suit.CLUBS: "Trèfle",
+    NoTrump.OBENABE: "Obenabe",
+    NoTrump.UNDENUFE: "Undenufe",
 }
 RANK_LABELS = {
     Rank.SIX: "6",
@@ -44,16 +56,74 @@ class WebSession:
     last_deal_summary: str | None = None
     table_trick: CompletedTrick | None = None
 
+    folder: Path = Path("runs/principal")
+    profile: str = "romand"
+    partner: str = "heuristique"
+    rivals: str = "heuristique"
+    policies: dict = field(default_factory=dict)
+    rng: random.Random = field(default_factory=random.Random)
+    speed: int = 850
+    record: bool = False
+    journal: Path = Path("donnees/table.jsonl")
+    match: str = field(default_factory=lambda: uuid.uuid4().hex)
+    number: int = 0
+
+    def models(self):
+        return {p.name: p for p in sorted(self.folder.glob("*.pt")) if p.is_file() and not p.is_symlink()}
+
+    def configure(self, query):
+        def get(field, fallback):
+            return query.get(field, [fallback])[0]
+        key = get("profil", "romand")
+        opts = PROFILES[key]
+        target = int(get("objectif", "") or opts.target_score)
+        if not 1 <= target <= 100000:
+            raise ValueError("Objectif invalide")
+        opts = replace(opts, target_score=target)
+        if "personnalise" in query:
+            opts = replace(opts, **{k: k in query for k in
+                ("chibre", "announcements", "stoeck", "cut_with_suit", "obenabe", "undenufe")},
+                undercut=get("undercut", opts.undercut), pique_double=False,
+                multipliers=tuple(int(get(f"x{i}", "1")) for i in range(6)))
+        speed = int(get("vitesse", "850"))
+        if speed not in (125, 450, 850, 1500):
+            raise ValueError("Vitesse invalide")
+        partner = get("partenaire", "heuristique")
+        rivals = get("adversaires", "heuristique")
+        available = self.models()
+        policies = {}
+        for name in {partner, rivals}:
+            if name not in BOT_NAMES:
+                if name not in available:
+                    raise ValueError("Modèle introuvable")
+                from .network import NeuralPlayer
+                policies[name] = NeuralPlayer(available[name])
+        self.game = GameState(opts)
+        self.profile, self.speed, self.record = key, speed, "collecte" in query
+        self.partner, self.rivals, self.policies = partner, rivals, policies
+        self.number, self.match = 0, uuid.uuid4().hex
+        self.new_deal()
+
+    def _action(self, seat):
+        name = self.partner if seat == 2 else self.rivals
+        view = self.deal.view_for(seat, self.game.score_tuple())
+        if name in BOT_NAMES:
+            return bot_action(view, name, self.rng)
+        return self.policies[name](view)
+
     def new_deal(self) -> None:
         self.deal = self.game.start_deal()
+        self.number += 1
         self.messages = [f"Nouvelle donne. Le joueur {self.deal.chooser} choisit l'atout."]
         self.last_deal_summary = None
         self.table_trick = None
         self._auto_choose_trump_if_needed()
 
-    def choose_trump_for_human(self, suit: Suit | None, chibre: bool = False) -> None:
+    def choose_trump_for_human(self, suit: Contract | None, chibre: bool = False) -> None:
         if self.deal is None:
             self.new_deal()
+            return
+        if self.deal.trump is not None:
             return
         if self.deal.chooser != HUMAN_PLAYER:
             self.messages.append("Ce n'est pas au joueur humain de choisir l'atout.")
@@ -69,6 +139,8 @@ class WebSession:
     def play_human_card(self, card: Card) -> None:
         if self.deal is None or self.deal.trump is None:
             self.messages.append("Choisissez d'abord l'atout.")
+            return
+        if self.table_trick is not None:
             return
         if _current_player(self.deal) != HUMAN_PLAYER:
             self.messages.append("Ce n'est pas encore à vous de jouer.")
@@ -87,10 +159,11 @@ class WebSession:
             return
         while self.deal.trump is None and self.deal.chooser != HUMAN_PLAYER:
             chooser = self.deal.chooser
-            choice = choose_first_trump(self.deal)
-            assert choice.suit is not None
-            self.deal.choose_trump(chooser, choice)
-            self.messages.append(f"Bot {chooser} choisit {SUIT_LABELS[choice.suit]} comme atout.")
+            apply_action(self.deal, self._action(chooser))
+            if self.deal.trump is None:
+                self.messages.append(f"Le joueur {chooser} chibre.")
+            else:
+                self.messages.append(f"Le joueur {chooser} choisit {SUIT_LABELS[self.deal.trump]}.")
 
     def step(self) -> None:
         """Avance d'une seule étape visible: un bot, ou transfert du pli terminé."""
@@ -110,7 +183,10 @@ class WebSession:
         if _current_player(self.deal) == HUMAN_PLAYER:
             return
         trick_count = len(self.deal.completed_tricks)
-        player, card = play_bot_turn(self.deal)
+        player = self.deal.actor
+        apply_action(self.deal, self._action(player))
+        plays = self.deal.current_trick or self.deal.completed_tricks[-1].plays
+        card = plays[-1][1]
         self.messages.append(f"Bot {player} joue {format_card_plain(card)}.")
         self._hold_new_completed_trick(trick_count)
 
@@ -137,6 +213,14 @@ class WebSession:
         points_13 = self.deal.deal_points_by_team[Team.TEAM_1_3]
         self.last_deal_summary = f"Donne terminée: équipe 0/2 {points_02} points, équipe 1/3 {points_13} points."
         self.messages.append(self.last_deal_summary)
+        if self.record:
+            from .records import export_record
+            try:
+                self.journal.parent.mkdir(parents=True, exist_ok=True)
+                with self.journal.open("a", encoding="utf-8") as f:
+                    print(json.dumps(export_record(self.deal, self.game.score_tuple(), match=self.match)), file=f)
+            except OSError:
+                self.messages.append("Échec d’enregistrement de la donne sur le disque.")
         self.game.finish_deal_if_done()
 
 
@@ -144,44 +228,85 @@ SESSION = WebSession()
 
 
 class JassRequestHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 - API http.server
+    lock = threading.RLock()
+
+    def handle_one_request(self):
+        # Le navigateur peut ouvrir plusieurs connexions avant d'envoyer ses requêtes.
+        self.connection.settimeout(15)
+        return super().handle_one_request()
+
+    @property
+    def session(self):
+        return getattr(self.server, "session", SESSION)
+
+    def do_POST(self):  # noqa: N802
+        with self.lock:
+            self._post()
+
+    def _post(self):
+        if self.path != "/partie" or self.headers.get("Sec-Fetch-Site", "same-origin") == "cross-site":
+            return self.send_error(403)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                raise ValueError("Formulaire invalide")
+            self.session.configure(parse_qs(self.rfile.read(length).decode()))
+        except (ValueError, KeyError, RuntimeError, OSError, ImportError) as exc:
+            self.session.messages.append(f"Impossible de lancer cette partie. {exc}")
+        self._redirect("/")
+
+    def do_GET(self):  # noqa: N802
+        with self.lock:
+            self._get()
+
+    def _get(self):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
-        if parsed.path == "/new":
-            SESSION.new_deal()
-            self._redirect("/")
-            return
-        if SESSION.deal is None:
-            SESSION.new_deal()
-        if parsed.path == "/choose":
-            self._handle_choose(query)
-            return
-        if parsed.path == "/play":
-            self._handle_play(query)
-            return
-        if parsed.path == "/step":
-            SESSION.step()
-            self._redirect("/")
-            return
-        self._send_html(render_page(SESSION))
+        session = self.session
+        if parsed.path == "/table.css":
+            return self._send_html(Path(__file__).with_name("table.css").read_text(encoding="utf-8"), "text/css")
+        if parsed.path == "/favicon.ico":
+            return self.send_error(404)
+        if parsed.path == "/stats":
+            from .dashboard import page
+            return self._send_html(page(session.folder))
+        if session.deal is None:
+            session.new_deal()
+        try:
+            if parsed.path == "/new":
+                if session.last_deal_summary and not session.game.is_game_over():
+                    session.new_deal()
+            elif parsed.path == "/choose":
+                return self._handle_choose(query)
+            elif parsed.path == "/play":
+                return self._handle_play(query)
+            elif parsed.path == "/step":
+                session.step()
+            elif parsed.path == "/":
+                return self._send_html(render_page(session))
+            else:
+                return self.send_error(404)
+        except (ValueError, KeyError) as exc:
+            session.messages.append(str(exc))
+        self._redirect("/")
 
     def log_message(self, format: str, *args: object) -> None:
         return
 
     def _handle_choose(self, query: dict[str, list[str]]) -> None:
         if "chibre" in query:
-            SESSION.choose_trump_for_human(None, chibre=True)
+            self.session.choose_trump_for_human(None, chibre=True)
         else:
             suit = _parse_suit(query.get("suit", [""])[0])
-            SESSION.choose_trump_for_human(suit)
+            self.session.choose_trump_for_human(suit)
         self._redirect("/")
 
     def _handle_play(self, query: dict[str, list[str]]) -> None:
         card = _parse_card(query.get("card", [""])[0])
         if card is None:
-            SESSION.messages.append("Carte inconnue.")
+            self.session.messages.append("Carte inconnue.")
         else:
-            SESSION.play_human_card(card)
+            self.session.play_human_card(card)
         self._redirect("/")
 
     def _redirect(self, location: str) -> None:
@@ -189,91 +314,135 @@ class JassRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.end_headers()
 
-    def _send_html(self, html: str) -> None:
+    def _send_html(self, html: str, content_type="text/html") -> None:
         data = html.encode("utf-8")
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
 
+BOT_LABELS = {"heuristique": "Heuristique", "aleatoire": "Aléatoire", "simple": "Simple",
+              "best.pt": "Meilleur réseau", "last.pt": "Réseau actuel",
+              "imitation-best.pt": "Meilleure imitation", "imitation.pt": "Dernière imitation"}
+PROFILE_LABELS = {"romand": "Chibre romand", "pique": "Pique double", "tournoi": "Tournoi · 157",
+                  "ouvert": "Six contrats", "strict": "Sans chibre", "libre": "Sous-coupe libre"}
+
+
+def _select(name, title, choices, current):
+    items = "".join(f'<option value="{escape(str(k))}"{" selected" if k == current else ""}>'
+                    f'{escape(str(label))}</option>' for k, label in choices.items())
+    return f'<label>{title}<select name="{name}">{items}</select></label>'
+
+
+def _settings(session):
+    opts = session.game.options
+    choices = {name: BOT_LABELS.get(name, name) for name in (*BOT_NAMES, *session.models())}
+    controls = [
+        _select("profil", "Variante", PROFILE_LABELS, session.profile),
+        f'<label>Objectif <input name="objectif" min="1" max="100000" type="number" placeholder="{opts.target_score}"></label>',
+        _select("partenaire", "Partenaire", choices, session.partner),
+        _select("adversaires", "Adversaires", choices, session.rivals),
+        _select("vitesse", "Rythme des coups", {125: "Express", 450: "Rapide", 850: "Normal", 1500: "Lent"}, session.speed),
+    ]
+    toggles = {"chibre": "Chibre", "announcements": "Annonces", "stoeck": "Stöck", "cut_with_suit": "Coupe avec la couleur",
+               "obenabe": "Obenabe", "undenufe": "Undenufe"}
+    boxes = "".join(f'<label class="toggle"><input type="checkbox" name="{k}"'
+                    f'{" checked" if getattr(opts, k) else ""}>{label}</label>' for k, label in toggles.items())
+    factors = "".join(f'<label>{SUIT_SYMBOLS[suit]}<input aria-label="Multiplicateur {SUIT_LABELS[suit]}" name="x{i}" '
+                      f'type="number" min="1" max="20" value="{opts.multiplier(suit)}"></label>'
+                      for i, suit in enumerate(CONTRACTS))
+    undercut = _select("undercut", "Sous-coupe", {"forced": "Seulement si forcée", "all_trumps": "Uniquement des atouts",
+                                                 "free": "Libre"}, opts.undercut)
+    presets = {k: dict(**p.to_dict(), factors=[p.multiplier(s) for s in CONTRACTS]) for k, p in PROFILES.items()}
+    return f"""<dialog id="settings"><form action="/partie" method="post">
+    <div class="row"><h2>Nouvelle partie</h2><button type="button" class="close" aria-label="Fermer"
+    onclick="this.closest('dialog').close()">×</button></div>
+    <div class="fields">{''.join(controls)}
+    <label class="toggle"><input type="checkbox" name="collecte" {'checked' if session.record else ''}>
+    Enregistrer mes donnes sur ce PC pour l’imitation</label></div>
+    <details><summary>Personnaliser les règles</summary>
+    <label class="toggle"><input type="checkbox" name="personnalise" {'checked' if opts != PROFILES[session.profile] else ''}>
+    Utiliser les réglages ci-dessous</label>
+    <div class="fields options">{boxes}{undercut}</div><p>Multiplicateurs des contrats</p><div class="factors">{factors}</div>
+    </details><p>La nouvelle partie remplace celle en cours.</p>
+    <button class="button primary">Distribuer les cartes</button></form></dialog>
+    <script>
+    const presets={json.dumps(presets)};
+    const form=document.querySelector('#settings form');
+    const fields=form.elements;
+    fields.profil.onchange=()=>{{
+      const p=presets[fields.profil.value];
+      fields.objectif.value=''; fields.objectif.placeholder=p.target_score;
+      fields.personnalise.checked=false;
+      for (const k of Object.keys(p)) if(fields[k] && fields[k].type==='checkbox') fields[k].checked=p[k];
+      fields.undercut.value=p.undercut;
+      p.factors.forEach((v,i)=>fields['x'+i].value=v);
+    }};
+    form.querySelector('details').onchange=e=>{{
+      if(e.target!==fields.personnalise) fields.personnalise.checked=true;
+    }};
+    </script>"""
+
+
 def render_page(session: WebSession) -> str:
     deal = session.deal
     if deal is None:
-        content = """
-        <header class="topbar"><h1>Jass Chibre romand</h1><a class="button secondary" href="/new">Nouvelle donne</a></header>
-        <div class="panel"><p>Aucune donne.</p></div>
-        """
-        return _layout(content)
-
-    body = [
-        '<header class="topbar"><h1>Jass Chibre romand</h1><a class="button secondary" href="/new">Nouvelle donne</a></header>',
-        _scoreboard_html(session),
-        _table_layout_html(session),
-    ]
+        return _layout('<h1>Jass Chibre romand</h1><a href="/new">Nouvelle donne</a>')
+    status = "À vous de jouer" if deal.actor == 0 else f"Joueur {deal.actor} à la main"
+    if session.table_trick is not None:
+        status = f"Pli remporté par J{session.table_trick.winner} · {session.table_trick.points} pts"
+    elif deal.trump is None:
+        status = "Vous choisissez l’atout"
+    elif deal.finished:
+        status = "Partie terminée" if session.game.is_game_over() else "Donne terminée"
+    action = ""
     if deal.trump is None and deal.chooser == HUMAN_PLAYER:
-        body.append(_trump_choice_html(deal))
+        action = _trump_choice_html(deal)
     elif deal.finished and session.table_trick is None:
-        body.append('<div class="panel"><p>La donne est terminée. Lancez une nouvelle donne pour continuer.</p></div>')
-    elif session.should_auto_advance():
-        body.append('<div class="panel small-note">Le jeu avance automatiquement pour montrer chaque carte jouée.</div>')
-    body.append(_hand_html(deal))
-    return _layout("".join(body), auto_advance=session.should_auto_advance())
+        action = ('<button class="button primary" onclick="settings.showModal()">Rejouer</button>'
+                  if session.game.is_game_over() else '<a class="button primary" href="/new">Nouvelle donne</a>')
+    announcements = " · ".join(f"J{a.player} {a.kind.value} {a.points}" for a in deal.revealed_announcements)
+    stock = " · ".join(f"J{p} stöck" for p in sorted(deal.revealed_stoeck))
+    info = " · ".join(x for x in (announcements, stock) if x) or "Aucune annonce révélée"
+    labels = [escape(BOT_LABELS.get(n, n)) for n in (session.partner, session.rivals)]
+    msg = escape(session.messages[-1]) if session.messages else ""
+    main = f"""<header class="topbar">
+      <div class="brand"><span class="flag" aria-hidden="true">✚</span><h1 aria-label="Jass Chibre romand">Jass <span>Chibre romand</span></h1></div>
+      <div class="nav"><a target="_blank" href="/stats">Statistiques ↗</a>
+      <button class="button" onclick="settings.showModal()">Nouvelle partie</button></div></header>
+    <main><section class="game">
+    <div class="meta row"><span>{PROFILE_LABELS[session.profile]} &nbsp; · &nbsp; {"Nouvelle donne" if not deal.completed_tricks and not deal.current_trick else "Donne"} {session.number or 1}</span>
+    <span>Pli {min(9, len(deal.completed_tricks) + (0 if session.table_trick else 1))} / 9</span></div>
+    {_table_layout_html(session)}
+    <div class="turn"><b>{status}</b>{action}</div>
+    {_hand_html(deal, session.table_trick is not None)}
+    </section><aside class="sidebar">{_scoreboard_html(session)}
+    {_last_trick_html(session)}
+    <div class="panel notes"><h2>À la table</h2><p>{info}</p><p aria-live="polite">{msg}</p></div>
+    <div class="lineup">Partenaire · {labels[0]}<br>Adversaires · {labels[1]}</div></aside></main>
+    {_settings(session)}
+    """
+    return _layout(main, session.should_auto_advance(), session.speed * (2 if session.table_trick else 1))
 
 
-def _layout(content: str, auto_advance: bool = False) -> str:
-    auto_script = '<script>setTimeout(() => { window.location.href = "/step"; }, 1200);</script>' if auto_advance else ""
+def _layout(content: str, auto_advance: bool = False, delay=850) -> str:
+    script = ""
+    if auto_advance:
+        script = f"""<script>
+        function advance() {{
+          if (document.querySelector('dialog[open]')) return setTimeout(advance, 200);
+          window.location.replace('/step');
+        }}
+        setTimeout(advance, {delay});
+        </script>"""
     return f"""<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<title>Jass Chibre romand</title>
-<style>
-:root {{ --felt: #247344; --felt-dark: #185632; --wood: #ead2aa; --ink: #1f2933; }}
-body {{ font-family: system-ui, sans-serif; max-width: 1180px; margin: 20px auto; background: var(--wood); color: var(--ink); }}
-.topbar {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }}
-h1 {{ margin: 0; }}
-.panel {{ background: #fffaf0; border: 1px solid #d3bd96; border-radius: 14px; padding: 16px; margin: 14px 0; box-shadow: 0 2px 4px #0002; }}
-.scoreboard {{ display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 10px; }}
-.scorebox {{ background: #263238; color: white; border-radius: 10px; padding: 12px; }}
-.scorebox strong {{ display: block; font-size: 0.85rem; opacity: .8; margin-bottom: 4px; }}
-.table-grid {{ display: grid; grid-template-columns: 170px 1fr 170px; grid-template-rows: 130px minmax(250px, auto) auto auto; gap: 12px; align-items: center; }}
-.player-seat {{ text-align: center; font-weight: 700; }}
-.player-seat.partner {{ grid-column: 2; grid-row: 1; }}
-.player-seat.left {{ grid-column: 1; grid-row: 2; writing-mode: vertical-rl; justify-self: center; }}
-.player-seat.right {{ grid-column: 3; grid-row: 2; writing-mode: vertical-rl; justify-self: center; }}
-.player-seat.you {{ grid-column: 2; grid-row: 3; }}
-.table-center {{ grid-column: 2; grid-row: 2; background: radial-gradient(circle at center, #2d8a51, var(--felt)); border: 6px solid var(--felt-dark); border-radius: 34px; min-height: 250px; padding: 18px; box-shadow: inset 0 0 18px #0004; }}
-.current-trick {{ display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: auto auto auto; min-height: 220px; align-items: center; justify-items: center; }}
-.play-slot {{ min-width: 86px; min-height: 118px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: white; font-weight: 700; text-shadow: 0 1px 1px #0008; }}
-.play-slot.p0 {{ grid-column: 2; grid-row: 3; }}
-.play-slot.p1 {{ grid-column: 1; grid-row: 2; }}
-.play-slot.p2 {{ grid-column: 2; grid-row: 1; }}
-.play-slot.p3 {{ grid-column: 3; grid-row: 2; }}
-.last-trick {{ grid-column: 1 / 4; grid-row: 4; align-self: stretch; }}
-.last-trick-cards {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-.card, .button {{ display: inline-flex; align-items: center; justify-content: center; border: 1px solid #8d7b68; border-radius: 10px; padding: 10px 12px; margin: 5px; background: #fff; text-decoration: none; color: #1f2933; min-width: 44px; min-height: 62px; font-size: 1.25rem; font-weight: 800; box-shadow: 0 2px 3px #0002; }}
-.card.small {{ min-width: 34px; min-height: 48px; font-size: 1rem; padding: 7px 9px; margin: 2px; }}
-.card.back {{ color: #f8fafc; background: repeating-linear-gradient(45deg, #194a8d 0 5px, #f8fafc 5px 7px, #b42318 7px 10px); border-color: white; }}
-.card.empty {{ background: #ffffff22; border: 1px dashed #ffffff99; box-shadow: none; color: #fff; font-size: .85rem; }}
-.card.legal {{ border-width: 3px; border-color: #16a34a; transform: translateY(-4px); }}
-.card.disabled {{ opacity: .45; }}
-.hand {{ display: flex; flex-wrap: wrap; justify-content: center; }}
-.red {{ color: #b42318; }}
-.black {{ color: #111827; }}
-.button {{ background: #244c8f; color: white; min-height: auto; font-size: 1rem; }}
-.button.secondary {{ background: #6b7280; }}
-.small-note {{ color: #46515f; }}
-@media (max-width: 760px) {{
-  .scoreboard {{ grid-template-columns: 1fr 1fr; }}
-  .table-grid {{ grid-template-columns: 1fr; grid-template-rows: auto; }}
-  .player-seat, .player-seat.partner, .player-seat.left, .player-seat.right, .player-seat.you, .table-center, .last-trick {{ grid-column: 1; grid-row: auto; writing-mode: horizontal-tb; }}
-}}
-</style>
-</head>
-<body>{content}</body>
-{auto_script}</html>"""
+    <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Jass · Chibre romand</title><link rel="stylesheet" href="/table.css">
+    <link rel="icon" href="data:,"></head><body>{content}{script}</body></html>"""
 
 
 def _scoreboard_html(session: WebSession) -> str:
@@ -283,29 +452,31 @@ def _scoreboard_html(session: WebSession) -> str:
         trick_02 = trick_13 = 0
         bonus_02 = bonus_13 = 0
         trump = "—"
-        current = "—"
     else:
         trick_02 = _visible_trick_total(deal, Team.TEAM_0_2)
         trick_13 = _visible_trick_total(deal, Team.TEAM_1_3)
         bonus_02 = _visible_bonus_total(deal, Team.TEAM_0_2)
         bonus_13 = _visible_bonus_total(deal, Team.TEAM_1_3)
         trump = "pas choisi" if deal.trump is None else f"{SUIT_SYMBOLS[deal.trump]} {SUIT_LABELS[deal.trump]}"
-        current = "choix atout" if deal.trump is None else f"joueur {_current_player(deal)}"
+    if deal is not None and deal.trump:
+        trump = f"{trump} ×{deal.options.multiplier(deal.trump)}"
     return f"""<section class="scoreboard panel">
-<div class="scorebox"><strong>Total partie</strong>Vous {game_score[0]} · Eux {game_score[1]}{_game_winner_html(session.game)}</div>
-<div class="scorebox"><strong>Plis donne</strong>Vous {trick_02} · Eux {trick_13} / 157</div>
-<div class="scorebox"><strong>Annonces + stöck</strong>Vous {bonus_02} · Eux {bonus_13}</div>
-<div class="scorebox"><strong>Atout</strong>{trump}</div>
-<div class="scorebox"><strong>À jouer</strong>{current}</div>
-</section>"""
+    <div class="row"><h2>Total partie</h2><small>But {session.game.options.target_score}</small></div>
+    <div class="totals"><div>Vous<strong>{game_score[0]}</strong></div>
+    <span>–</span><div>Eux<strong>{game_score[1]}</strong></div></div>
+    {_game_winner_html(session.game)}
+    <div class="scorebox"><strong>Atout</strong><b>{trump}</b></div>
+    <div class="scorebox"><strong>Plis donne</strong>Vous {trick_02} · Eux {trick_13} / 157</div>
+    <div class="scorebox"><strong>Annonces + stöck</strong>Vous {bonus_02} · Eux {bonus_13}</div>
+    </section>"""
 
 
 def _game_winner_html(game: GameState) -> str:
     winner = game.winning_team()
     if winner is None:
-        return ""
+        return "Égalité" if game.is_game_over() else ""
     label = "Vous gagnez" if winner == Team.TEAM_0_2 else "Eux gagnent"
-    return f"<br><small>Partie terminée: {label}</small>"
+    return f"<p class=winner>{label} la partie</p>"
 
 
 def _visible_trick_total(deal: DealState, team: Team) -> int:
@@ -319,19 +490,20 @@ def _visible_bonus_total(deal: DealState, team: Team) -> int:
 def _table_layout_html(session: WebSession) -> str:
     assert session.deal is not None
     deal = session.deal
-    return f"""<section class="table-grid panel" aria-label="Table de jeu">
+    return f"""<section class="table-grid" aria-label="Table de jeu">
 {_player_seat_html(deal, 2, 'partner', 'Partenaire')}
 {_player_seat_html(deal, 1, 'left', 'Adversaire 1')}
 <div class="table-center">{_current_trick_html(session)}</div>
 {_player_seat_html(deal, 3, 'right', 'Adversaire 3')}
 {_player_seat_html(deal, 0, 'you', 'Vous')}
-{_last_trick_html(session)}
 </section>"""
 
 
 def _player_seat_html(deal: DealState, player: int, css_class: str, label: str) -> str:
     count = len(deal.hands[player])
-    marker = " ♦" if player == HUMAN_PLAYER else ""
+    marker = " •" if deal.actor == player else ""
+    if player == 0:
+        return '<div class="player-seat you">Vous · J0</div>'
     backs = "".join('<span class="card small back" aria-hidden="true"></span>' for _ in range(min(count, 9)))
     return f'<div class="player-seat {css_class}">{escape(label)}{marker}<div>{backs}</div><small>{count} cartes</small></div>'
 
@@ -364,23 +536,23 @@ def _last_trick_html(session: WebSession) -> str:
 
 def _trump_choice_html(deal: DealState) -> str:
     buttons = "".join(
-        f'<a class="button" href="/choose?suit={suit.name}">{SUIT_SYMBOLS[suit]} {SUIT_LABELS[suit]}</a>' for suit in Suit
+        f'<a class="button" href="/choose?suit={suit.name}">{SUIT_SYMBOLS[suit]} {SUIT_LABELS[suit]}</a>' for suit in deal.options.contracts
     )
-    chibre_button = '' if deal.chibred_by is not None else '<a class="button secondary" href="/choose?chibre=1">Chibrer</a>'
-    return f'<div class="panel"><h2>Choisir l\'atout</h2>{buttons}{chibre_button}</div>'
+    chibre_button = '' if deal.chibred_by is not None or not deal.options.chibre else '<a class="button secondary" href="/choose?chibre=1">Chibrer</a>'
+    return f'<div class="choices" aria-label="Choisir l\'atout">{buttons}{chibre_button}</div>'
 
 
-def _hand_html(deal: DealState) -> str:
-    legal = set(deal.legal_cards_for(HUMAN_PLAYER)) if deal.trump is not None and _current_player(deal) == HUMAN_PLAYER else set()
+def _hand_html(deal: DealState, paused=False) -> str:
+    legal = set(deal.legal_cards_for(HUMAN_PLAYER)) if not paused and deal.trump is not None and _current_player(deal) == HUMAN_PLAYER else set()
     cards = []
-    for card in deal.hands[HUMAN_PLAYER]:
-        css = "card legal" if card in legal else "card disabled"
+    for card in sorted(deal.hands[HUMAN_PLAYER], key=CARD_ID.get):
+        css = "card legal" if card in legal else "card disabled" if legal else "card waiting"
         label = format_card_label(card)
         if card in legal:
             cards.append(f'<a class="{css}" href="/play?card={card.suit.name}|{card.rank.name}">{label}</a>')
         else:
             cards.append(f'<span class="{css}">{label}</span>')
-    return '<div class="panel"><h2>Votre main</h2><p>Les cartes avec bord vert sont jouables.</p><div class="hand">' + "".join(cards) + "</div></div>"
+    return '<div class="rack"><div aria-label="Votre main" class="hand">' + "".join(cards) + "</div></div>"
 
 
 def format_card(card: Card) -> str:
@@ -390,7 +562,8 @@ def format_card(card: Card) -> str:
 
 def format_card_label(card: Card) -> str:
     color = "red" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "black"
-    return f"<span class='{color}'>{RANK_LABELS[card.rank]}{SUIT_SYMBOLS[card.suit]}</span>"
+    label = f"{RANK_LABELS[card.rank]}{SUIT_SYMBOLS[card.suit]}"
+    return f'<span class="{color} face" data-label="{label}" data-suit="{SUIT_SYMBOLS[card.suit]}">{label}</span>'
 
 
 def format_card_plain(card: Card) -> str:
@@ -398,16 +571,11 @@ def format_card_plain(card: Card) -> str:
 
 
 def _current_player(deal: DealState) -> int | None:
-    if deal.trump is None or deal.current_leader is None or deal.finished:
-        return None
-    return deal.current_leader if not deal.current_trick else (deal.current_leader - len(deal.current_trick)) % 4
+    return deal.actor
 
 
-def _parse_suit(value: str) -> Suit | None:
-    try:
-        return Suit[value]
-    except KeyError:
-        return None
+def _parse_suit(value: str) -> Contract | None:
+    return next((mode for mode in CONTRACTS if mode.name == value), None)
 
 
 def _parse_card(value: str) -> Card | None:
@@ -418,11 +586,22 @@ def _parse_card(value: str) -> Card | None:
         return None
 
 
-def run(host: str = "127.0.0.1", port: int = 8000) -> None:
-    SESSION.new_deal()
-    server = ThreadingHTTPServer((host, port), JassRequestHandler)
-    print(f"Interface Jass disponible sur http://{host}:{port}")
-    server.serve_forever()
+def run(host: str = "127.0.0.1", port: int = 8000, browser=False, folder=Path("runs/principal")) -> None:
+    session = WebSession(folder=Path(folder))
+    available = session.models()
+    best = next((name for name in ("best.pt", "imitation-best.pt", "last.pt") if name in available), "heuristique")
+    try:
+        session.configure({"partenaire": [best], "adversaires": [best]})
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
+        print(f"Modèle non chargé ({exc}). Table avec les bots heuristiques.")
+        session.configure({})
+    with ThreadingHTTPServer((host, port), JassRequestHandler) as server:
+        server.session = session
+        url = f"http://{host}:{server.server_port}/"
+        print(f"Table locale sur {url} — Ctrl+C pour fermer.", flush=True)
+        if browser:
+            threading.Timer(0.4, webbrowser.open, args=(url,)).start()
+        server.serve_forever()
 
 
 def main() -> None:

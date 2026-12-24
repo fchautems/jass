@@ -1,0 +1,222 @@
+"""Commandes communes à Windows et Linux. Le jeu simple ne dépend pas de PyTorch."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+from .bots import BOT_NAMES
+from .options import PROFILES, profile
+
+ROOT = Path("runs/principal")
+
+
+def parser():
+    p = argparse.ArgumentParser(description="Chibre romand — table, apprentissage et comparaisons")
+    commands = p.add_subparsers(dest="command", required=True, title="commandes")
+    prepare = commands.add_parser("preparer", help="Construire les blocs d’imitation")
+    prepare.add_argument("--donnees", type=Path, default=Path("donnees"))
+    prepare.add_argument("--humains", type=Path, help="Dossier d’archives dont l’usage est autorisé")
+    prepare.add_argument("--local", type=Path, help="Donnes terminées enregistrées par la table")
+    prepare.add_argument("--sans-local", action="store_true")
+    prepare.add_argument("--stats-independantes", type=Path)
+    prepare.add_argument("--minimum", type=int, default=500)
+    prepare.add_argument("--top", type=float, default=0.1)
+    prepare.add_argument("--donnes", type=int, help="Nombre de démonstrations heuristiques")
+    prepare.add_argument("--bloc", type=int, default=4096)
+    prepare.add_argument("--seed", type=int, default=2026)
+    prepare.add_argument("--profils", default="tous")
+    fetch = commands.add_parser("telecharger", help="Récupération avec autorisation documentée")
+    fetch.add_argument("--autorisation", type=Path, required=True)
+    fetch.add_argument("--dossier", type=Path, default=Path("donnees/sources"))
+    for name, helptext in (("preentrainer", "Imiter les décisions préparées"),
+                           ("entrainer", "Apprendre en jouant par équipes"),
+                           ("reprendre", "Continuer le dernier état complet"),
+                           ("evaluer", "Comparer les joueurs sur des distributions dupliquées"),
+                           ("diagnostic", "Tester le calcul sur cette machine")):
+        c = commands.add_parser(name, help=helptext)
+        c.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+        c.add_argument("--threads", type=int, default=2, help="Fils de calcul PyTorch")
+        c.add_argument("--run", type=Path, default=ROOT)
+        c.add_argument("--seed", type=int, default=1234567 if name == "evaluer" else 42)
+        if name == "diagnostic":
+            continue
+        if name in ("preentrainer", "reprendre", "evaluer"):
+            c.add_argument("--donnees", type=Path, default=Path("donnees"))
+        if name == "evaluer":
+            c.add_argument("--modele", default="auto")
+            c.add_argument("--contre", default="auto", help="Bots ou fichiers .pt séparés par des virgules")
+            c.add_argument("--profils", default="romand")
+            c.add_argument("--paires", type=int, default=100)
+            c.add_argument("--parties", action="store_true", help="Jouer jusqu’à la cible")
+            c.add_argument("--test-imitation", action="store_true", help="Ouvrir le jeu de test final")
+            continue
+        c.add_argument("--secondes", type=float, help="Arrêt propre à la fin du lot")
+        c.add_argument("--sauvegarde", type=float, default=30, help="Intervalle en secondes")
+        c.add_argument("--lr", type=float, help="Taux initial de la phase")
+        if name == "preentrainer":
+            c.add_argument("--epoques", type=int, default=4)
+            c.add_argument("--lot", type=int, default=256)
+        else:
+            c.add_argument("--donnes", type=int, help="Donnes supplémentaires")
+            c.add_argument("--parties", type=int, help="Parties supplémentaires terminées")
+            c.add_argument("--continu", action="store_true", help="Jusqu’à Ctrl+C")
+            c.add_argument("--workers", type=int, default=1, help="Processus de simulation")
+            c.add_argument("--tables", type=int, help="Tables par collecte")
+            c.add_argument("--lot", type=int, default=1024)
+            c.add_argument("--passes", type=int, default=3)
+            c.add_argument("--palier", type=int, default=2048)
+            c.add_argument("--generation", type=int, default=2048)
+            c.add_argument("--selection", type=int, default=64, help="Paires pour promouvoir une génération")
+            c.add_argument("--profils", default="tous")
+    for name in ("jouer", "statistiques"):
+        c = commands.add_parser(name, help="Ouvrir la table" if name == "jouer" else "Voir les mesures locales")
+        c.add_argument("--port", type=int, default=8000 if name == "jouer" else 8001)
+        c.add_argument("--sans-navigateur", action="store_true")
+        c.add_argument("--run", type=Path, default=ROOT)
+    return p
+
+
+def profiles(arg):
+    if arg == "tous":
+        return PROFILES.copy()
+    items = [name.strip() for name in arg.split(",") if name.strip()]
+    if not items:
+        raise ValueError("Liste vide de profils")
+    return {name: profile(name) for name in items}
+
+
+def _prepare(a):
+    from .dataset import prepare
+    local = a.local or a.donnees / "table.jsonl"
+    if a.sans_local or (not a.local and not local.exists()):
+        local = None
+    count = a.donnes if a.donnes is not None else (0 if a.humains else 1024)
+    print(f"Préparation de {count} démonstrations du bot. Journal local {local or 'désactivé'}.", flush=True)
+    dest, manifest = prepare(a.donnees, count=count, seed=a.seed, variants=profiles(a.profils), human_dir=a.humains,
+                             local=local, minimum=a.minimum, top=a.top, independent_stats=a.stats_independantes,
+                             shard_size=a.bloc)
+    print("Corpus prêt dans", dest.resolve())
+    print(json.dumps({k: manifest[k] for k in ("sources", "decisions", "controle")}, ensure_ascii=False, indent=2))
+
+
+def _train(a):
+    from .checkpoints import Run, Stop, writer
+    from .imitation import pretrain
+    from .learning import learn
+    if a.sauvegarde < 0 or not math.isfinite(a.sauvegarde):
+        raise ValueError("Intervalle invalide")
+    if a.secondes is not None and not math.isfinite(a.secondes):
+        raise ValueError("Durée invalide")
+    if a.command == "reprendre" and not (a.run / "last.pt").is_file():
+        raise ValueError("Aucune sauvegarde. Lancer d’abord PREENTRAINER ou ENTRAINER.")
+    with writer(a.run), Stop(a.secondes) as stop:
+        run = Run(a.run, device=a.device, seed=a.seed, threads=a.threads)
+        print("Entraînement sur", run.device, "dans", a.run.resolve(), flush=True)
+        if a.command == "preentrainer" or (a.command == "reprendre" and run.meta["phase"] == "imitation"):
+            if not (a.donnees / "actif.json").exists():
+                raise ValueError("Corpus absent. Lancer PREPARER_DONNEES.")
+            pretrain(run, a.donnees, stop, epochs=getattr(a, "epoques", 4), batch=a.lot,
+                     lr=a.lr if a.lr is not None else 0.002, save_every=a.sauvegarde, resume=a.command == "reprendre")
+        else:
+            if a.continu and any(v is not None for v in (a.secondes, a.donnes, a.parties)):
+                raise ValueError("Choisir un entraînement continu ou une limite")
+            count = a.donnes
+            if count is None and a.parties is None and a.secondes is None and not a.continu:
+                count = 2048
+            if run.meta["phase"] == "rl":
+                cfg = run.meta["config"]
+                print("Reprise des profils", ", ".join(cfg["profiles"]), f"sur {cfg['parallel']} tables", flush=True)
+            tables = a.tables if a.tables is not None else (192 if run.device.type == "cuda" else 96)
+            learn(run, stop, profiles=profiles(a.profils), deals=count, games=a.parties, workers=a.workers,
+                  parallel=tables, minibatch=a.lot, epochs=a.passes, lr=a.lr if a.lr is not None else 0.0003,
+                  stage=a.palier, generation=a.generation, gate=a.selection, save_every=a.sauvegarde)
+        print(f"État complet enregistré à l’étape {run.meta['step']} dans {run.path.resolve()}")
+
+
+def _resolve(name, run):
+    if name in BOT_NAMES:
+        return name
+    path = Path(name)
+    if not path.is_file():
+        path = run / path
+    if not path.is_file() or path.suffix != ".pt":
+        raise ValueError(f"Modèle introuvable {name}")
+    return path
+
+
+def _evaluate(a):
+    from .checkpoints import log_event
+    from .dataset import current_dataset
+    from .evaluation import evaluate
+    from .imitation import accuracy
+    from .network import configure, load_model, read_state
+    device = configure(a.device, a.threads, a.seed)
+    name = a.modele if a.modele != "auto" else ("last.pt" if (a.run / "last.pt").exists() else "heuristique")
+    item = _resolve(name, a.run)
+    candidate = load_model(item, device) if isinstance(item, Path) else item
+    if a.test_imitation:
+        if not isinstance(item, Path):
+            raise ValueError("Un réseau est requis pour tester l’imitation")
+        data = current_dataset(a.donnees)
+        state = read_state(item)
+        if state.get("training", {}).get("dataset", data[1]["id"]) != data[1]["id"]:
+            raise ValueError("Le corpus de test ne correspond pas à l’entraînement")
+        report = accuracy(candidate, data, "test", device)
+        print(log_event(a.run, dict(type="test", modele=name, resultats=report, corpus=data[1]["id"])))
+    rivals = [r.strip() for r in a.contre.split(",")]
+    if a.contre == "auto":
+        rivals = ["aleatoire", "simple", "heuristique"]
+        historic = sorted(a.run.glob("gen-*.pt"))
+        if historic:
+            rivals.append(historic[0].name)
+        if len(historic) > 2:
+            rivals.append(historic[-2].name)
+        rivals = [r for r in rivals if r != name]
+    for key, opts in profiles(a.profils).items():
+        for label in rivals:
+            opponent = _resolve(label, a.run)
+            result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties)
+            log_event(a.run, {"type": "evaluation", "profil": key, "modele": name, "contre": label,
+                              "regles": opts.to_dict(), **result})
+            ci = result["ic_points"]
+            uncertainty = f"IC 95 % [{ci[0]:+.2f}, {ci[1]:+.2f}]" if ci else "IC non estimable"
+            print(f"{key} | {name} contre {label} | {a.paires} paires de {result['unite']}s | "
+                  f"{result['taux_victoire']:.1%} gagnées | {result['ecart']:+.2f} points | {uncertainty} | "
+                  f"Elo relatif {result['elo_relatif']:+.1f}", flush=True)
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
+    try:
+        if a.command == "jouer":
+            from .webapp import run
+            run(port=a.port, browser=not a.sans_navigateur, folder=a.run)
+        elif a.command == "statistiques":
+            from .dashboard import serve
+            serve(a.run, port=a.port, browser=not a.sans_navigateur)
+        elif a.command == "preparer":
+            _prepare(a)
+        elif a.command == "telecharger":
+            from .sources import acquire
+            acquire(a.autorisation, a.dossier)
+        elif a.command == "evaluer":
+            _evaluate(a)
+        elif a.command == "diagnostic":
+            import torch
+
+            from .network import configure
+            device = configure(a.device, a.threads, a.seed)
+            print("Python", sys.version.split()[0], "PyTorch", torch.__version__, "calcul", device)
+            if device.type == "cuda":
+                print(torch.cuda.get_device_name(), "CUDA", torch.version.cuda, "calcul et gradient validés")
+        else:
+            _train(a)
+    except (OSError, ValueError, RuntimeError, ImportError, TypeError, KeyError) as exc:
+        print(f"Erreur — {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Arrêt demandé.")
+    return 0
