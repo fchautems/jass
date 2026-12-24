@@ -18,6 +18,7 @@ Laissez la fenêtre de commande de la table ouverte pendant la partie. Si le nav
 | Double-clic | Effet |
 |---|---|
 | `REPRENDRE.bat` | Termine une imitation interrompue ou ajoute 2 048 donnes à l’apprentissage par équipes. Après une imitation terminée, passe à cette seconde phase. |
+| **`REPRENDRE_EN_CONTINU.bat`** | Poursuit l’apprentissage par équipes sans limite de donnes jusqu’à **Ctrl+C**. Si une imitation était interrompue, la reprise finit d’abord cette phase puis s’arrête. Relancez le même fichier pour passer au jeu en continu. |
 | `ENTRAINER.bat` | Démarre ou prolonge l’apprentissage par équipes. Sans imitation préalable, part de poids aléatoires. |
 | `STATISTIQUES.bat` | Affiche [les courbes locales](http://127.0.0.1:8001/) et les résultats enregistrés. Peut rester ouvert pendant l’entraînement. |
 | `EVALUER.bat` | Évalue le réseau seul sur le Chibre romand face aux bots et, si disponibles, aux anciennes générations. |
@@ -32,7 +33,9 @@ Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisisse
 .\REPRENDRE.bat --continu
 ```
 
-Pour arrêter, faites **Ctrl+C une fois** et attendez le message de sauvegarde. Les limites de temps s’appliquent entre les lots. Une évaluation en cours peut prendre un peu plus de temps. Les sauvegardes sont automatiques toutes les 30 secondes entre les lots, aux générations et en fin d’exécution. Évitez de fermer la fenêtre de force. Le verrou de la série évite deux écritures d’entraînement concurrentes.
+Pour arrêter, faites **Ctrl+C une fois** dans la fenêtre d’entraînement. Attendez **« État complet enregistré »**. Si Windows demande ensuite « Terminer le programme de commandes (O/N) ? », vous pouvez fermer la fenêtre, la sauvegarde est faite.
+
+Les limites de temps s’appliquent entre les lots. Une évaluation en cours peut prendre un peu plus de temps. Les sauvegardes sont automatiques toutes les 30 secondes entre les lots, aux générations et en fin d’exécution. Le verrou de la série évite deux écritures d’entraînement concurrentes.
 
 ### Quelle sauvegarde utiliser ?
 

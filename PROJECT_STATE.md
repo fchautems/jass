@@ -51,6 +51,11 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - Contrôle depuis `git archive 93dbdba`, code extrait sur F: dans un dossier neuf, dépendances du même environnement Python isolé. Table sans dépendances via `python -S`, 72 tests passés, puis 48 démonstrations, 1 époque, PPO de 24 + 12 donnes, comparaison à 5 adversaires. Paquet restauré à l’étape 13 dans un nouveau dossier, reprise jusqu’à 16 avec 37 donnes. La série utilisateur n’a pas été modifiée.
 - Sauvegarde initiale privée vérifiée sur le PC dans `.local/transferts/depart-origine-690.zip`. Le fichier `last.pt` de cette archive est identique à celui de la série au moment de la livraison. Pour en retrouver une copie indépendante, exécuter `.\RUNPOD.bat restaurer --archive .local/transferts/depart-origine-690.zip --dest runs/origine690` puis `.\JOUER.bat --run runs/origine690`. Ce mode reste local.
 
+## Reprise continue en un double-clic
+
+- `REPRENDRE_EN_CONTINU.bat` transmet `--continu` à `REPRENDRE.bat`. Le lanceur court ajoute toujours 2 048 donnes en RL. Une reprise ne lance jamais deux entraînements simultanés sur la même série.
+- Essai Windows sur une copie CPU indépendante de 36 donnes. Après 2 112 donnes supplémentaires, envoi de Ctrl+C dans la console isolée. Fin du lot, message de sauvegarde et relecture de `last.pt` à 2 244 donnes, étape 76. Reprise par le lanceur court pour une donne, 2 245 donnes à l’étape 77.
+
 ## Pour continuer
 
 1. Le [guide](README.md) et les [mesures](RESULTATS.md) décrivent les lanceurs et les expériences. Sur le PC d’origine, utiliser directement `JOUER.bat` ou `REPRENDRE.bat`. Après une récupération Git seule, installer et reconstituer une série ou restaurer une sauvegarde personnelle. Les poids et corpus ne font pas partie du dépôt.
