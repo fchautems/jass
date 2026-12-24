@@ -37,7 +37,7 @@ class Table:
         return self.game.score_tuple(), self.game.next_dealer_starter, self.game.is_game_over()
 
 
-def play_batch(tables, models, device, rng=None):
+def play_batch(tables, models, device, rng=None, endgame=0):
     """Un passage par réseau et par tour pour tout le groupe de tables."""
     for _ in range(38):  # chibre éventuel, contrat puis 36 poses
         pending = defaultdict(list)
@@ -55,15 +55,19 @@ def play_batch(tables, models, device, rng=None):
             elif who in BOT_NAMES:
                 apply_action(t.deal, bot_action(view, who, t.rng, legal))
             else:
-                pending[who].append((t, seat, encode(view, legal)))
+                pending[who].append((t, seat, encode(view, legal), view))
         for who, batch in pending.items():
             training = who == LEARNER
             actions, logp, values = predict(models[who], [item[2] for item in batch], device,
                                              rng=rng if training else None)
-            for i, (t, seat, obs) in enumerate(batch):
+            for i, (t, seat, obs, public) in enumerate(batch):
                 if training:
                     t.moves.append((seat % 2, *obs, int(actions[i]), logp[i], values[i]))
-                apply_action(t.deal, int(actions[i]))
+                action = int(actions[i])
+                if endgame and who == "candidat":
+                    from .endgame import improve
+                    action = improve(public, action, endgame)
+                apply_action(t.deal, action)
         if not active:
             break
     if not all(t.deal.finished for t in tables):

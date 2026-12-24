@@ -91,6 +91,7 @@ dialog h2 { font-size:28px }
 dialog .close { background:none; border:none; font-size:27px }
 dialog p { font-size:14px; color:var(--muted); margin:12px 0 }
 .fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:20px 0 }
+.fields:not(.options)>.toggle { grid-column:1/-1 }
 label { display:flex; flex-direction:column; font-weight:600; gap:5px; font-size:14px }
 input,select { display:block; border:1px solid #b5c6bc; background:white; border-radius:7px; padding:8px; min-width:0 }
 label.toggle { flex-direction:row; align-items:center; font-weight:500 }

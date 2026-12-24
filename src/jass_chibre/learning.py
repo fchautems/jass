@@ -102,6 +102,9 @@ def update(run, arrays, epochs, minibatch):
     return result
 
 
+BENCHMARK_SEED = 60248931
+
+
 def _new_generation(run, profiles, pairs, stop):
     m = run.meta
     m["generation"] += 1
@@ -123,6 +126,9 @@ def _new_generation(run, profiles, pairs, stop):
             m["best"] = generation
         print(run.event("selection", profil=key, promotion=promoted, meilleur=m["best"], **report), flush=True)
         run.save()
+        if not stop:
+            fixed = evaluate(run.model, "heuristique", profiles[key], pairs, seed=BENCHMARK_SEED, device=run.device)
+            run.event("repere", profil=key, contre="heuristique", modele=name, **fixed)
 
 
 def _make_jobs(run, profiles, count, lane_count, old):

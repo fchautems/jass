@@ -16,7 +16,8 @@ def recent(folder):
         return []
     # Limiter la mémoire et garder les événements rares même en cas de long self-play.
     groups = {"rl": deque(maxlen=900), "imitation": deque(maxlen=120), "selection": deque(maxlen=120),
-              "evaluation": deque(maxlen=300), "test": deque(maxlen=5), "corpus": deque(maxlen=2)}
+              "evaluation": deque(maxlen=300), "repere": deque(maxlen=500),
+              "test": deque(maxlen=5), "corpus": deque(maxlen=2)}
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -59,8 +60,21 @@ def page(folder: Path):
     supervised = [r for r in records if r["type"] == "imitation"]
     gates = [r for r in records if r["type"] == "selection"]
     arena = [r for r in records if r["type"] == "evaluation"]
+    # Ne jamais relier deux variantes ou deux séries de graines/tailles différentes.
+    references = [r for r in records if r["type"] == "repere"]
+    romand = [r for r in references if r["profil"] == "romand"]
+    comparable = romand or references
+    if comparable:
+        last_ref = comparable[-1]
+        comparable = [r for r in comparable if all(r[k] == last_ref[k] for k in
+                      ("profil", "paires", "graine", "contre"))]
+        by_gen = {r["generation"]: r for r in comparable}
+        comparable = [by_gen[k] for k in sorted(by_gen)]
     last = (training or supervised or [{}])[-1]
     plots = [
+        _plot("Points face au bot fixe · génération", [(r["generation"], r["ecart"]) for r in comparable], " pts"),
+        _plot("Victoires face au bot fixe · génération",
+              [(r["generation"], r["taux_victoire"]) for r in comparable], " %", 100),
         _plot("Imitation des cartes · époque",
               [(r["epoque"], r["validation"]["carte"]["precision"]) for r in supervised], " %", 100),
         _plot("Imitation de l’atout · époque",
@@ -84,6 +98,8 @@ def page(folder: Path):
     source = escape(", ".join(f"{k} ({v})" for k, v in sources.items()) or "aucun relevé")
     name = escape(Path(folder).name)
     gen = gates[-1]["meilleur"] if gates else "initial"
+    detail = (f"Repère fixe · {escape(comparable[-1]['profil'])} · {comparable[-1]['paires']} paires par génération "
+              "contre le bot heuristique." if comparable else "Lancez EVALUER.bat --serie pour établir le repère fixe.")
     tests = [r for r in records if r["type"] == "test"]
     test_text = ""
     if tests:
@@ -105,7 +121,7 @@ def page(folder: Path):
     <section class="bar"><span>{last.get('donnes',0)} donnes en RL</span><span>{last.get('parties',0)} parties terminées</span>
     <span>{last.get('etape',0)} mises à jour</span><span>Référence · {gen}</span>
     <span>{str(last.get('device','')).upper()}</span></section>
-    <main>{''.join(plots)}</main><section><h2>Comparaisons sur distributions identiques</h2>
+    <p>{detail}</p><main>{''.join(plots)}</main><section><h2>Comparaisons sur distributions identiques</h2>
     <p>Les courbes d’entraînement ne prouvent pas un gain de niveau. Si l’intervalle de l’écart contient zéro,
     le résultat reste incertain. L’Elo est relatif au rival de la ligne.</p>
     <table><thead><tr><th>UTC</th><th>Profil</th><th>Modèle</th><th>Rival</th><th>Volume</th><th>Gagnées</th>

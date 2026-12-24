@@ -44,7 +44,7 @@ def summarize(margins):
     }
 
 
-def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", batch_size=128, full=False):
+def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", batch_size=128, full=False, endgame=0):
     """Chaque camp reçoit les deux lots de mains, à entame et série de tirages identiques."""
     if pairs < 1 or batch_size < 1:
         raise ValueError("Effectifs positifs requis")
@@ -57,6 +57,8 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
         return label
 
     a, b = policy(candidate, "candidat"), policy(rival, "reference")
+    if endgame and (a != "candidat" or not 1 <= endgame <= 128):
+        raise ValueError("La recherche de fin de donne nécessite un modèle et de 1 à 128 échantillons")
     rng = random.Random(seed)
     margins = np.zeros((pairs, 2), dtype=np.float64)
     seeds = [rng.getrandbits(63) for _ in range(pairs)]
@@ -69,7 +71,7 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
         while pending:
             tables = [Table(options, series.getrandbits(63), (b, a) if swap else (a, b), score, starter)
                       for idx, swap, series, score, starter in pending]
-            play_batch(tables, models, device)
+            play_batch(tables, models, device, endgame=endgame)
             played += len(tables)
             following = []
             for table, (idx, swap, series, _, _) in zip(tables, pending, strict=True):

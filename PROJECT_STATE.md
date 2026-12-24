@@ -38,6 +38,12 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - `RUNPOD.bat` lance un diagnostic hors ligne par défaut. [RUNPOD.md](RUNPOD.md) décrit les transferts sur liste positive, le contrôle SSH, les sauvegardes et la supervision autonome d’un pod déjà démarré. Aucun démarrage de ressource payante, aucune suppression de volume.
 - 62 tests passés. Empreintes et exclusions vérifiées. Archive réelle locale de l’étape 690 restaurée dans un dossier neuf, puis reprise de 16 donnes sur CPU jusqu’à 693. Arrêt et panne du superviseur simulés avec des substituts locaux, sans compte ni pod réel. La tarification reste estimée à partir du prix saisi.
 
+## Recherche de fin de donne et niveau
+
+- 69 tests passent. Sur 60 positions des six profils, la répartition réelle figure parmi les mondes compatibles avec la vue publique. La recherche sur les trois derniers plis échantillonne jusqu’à 12 répartitions, optimise chaque fin de donne par équipe et départage les égalités avec le réseau. Option désactivable dans la table et facultative en évaluation.
+- Sur 400 paires romandes (graine 98273), gain de +4,65 points par donne contre le même réseau nu, IC 95 % [3,47, 5,83]. Sur 120 paires à 1 000 points (graine 70007) contre le bot heuristique, 142/240 victoires avec recherche, 117/240 sans. Par défaut la table joue avec `last.pt` et recherche, la référence de sélection `best.pt` reste disponible séparément.
+- `EVALUER.bat --serie` mesure les générations sur un même repère fixe. Les quatre générations restent proches de l’heuristique. Aucun avantage humain démontré. Copie locale restaurée puis reprise avec PyTorch 2.15 CPU et 2.7.1 CUDA, étapes 693 → 696 → 699.
+
 ## Prochaines étapes
 
-4. Évaluer la qualité d’une recherche de fin de donne, finaliser la documentation et vérifier les parcours. L’entraînement intensif revient à l’utilisateur.
+4. Finaliser la documentation et vérifier les parcours. L’entraînement intensif revient à l’utilisateur.

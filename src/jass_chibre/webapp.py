@@ -63,6 +63,7 @@ class WebSession:
     policies: dict = field(default_factory=dict)
     rng: random.Random = field(default_factory=random.Random)
     speed: int = 850
+    endgame: int = 12
     record: bool = False
     journal: Path = Path("donnees/table.jsonl")
     match: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -88,6 +89,9 @@ class WebSession:
         speed = int(get("vitesse", "850"))
         if speed not in (125, 450, 850, 1500):
             raise ValueError("Vitesse invalide")
+        endgame = int(get("fin", "12"))
+        if endgame not in (0, 12, 32):
+            raise ValueError("Profondeur de recherche invalide")
         partner = get("partenaire", "heuristique")
         rivals = get("adversaires", "heuristique")
         available = self.models()
@@ -100,6 +104,7 @@ class WebSession:
                 policies[name] = NeuralPlayer(available[name])
         self.game = GameState(opts)
         self.profile, self.speed, self.record = key, speed, "collecte" in query
+        self.endgame = endgame
         self.partner, self.rivals, self.policies = partner, rivals, policies
         self.number, self.match = 0, uuid.uuid4().hex
         self.new_deal()
@@ -109,7 +114,8 @@ class WebSession:
         view = self.deal.view_for(seat, self.game.score_tuple())
         if name in BOT_NAMES:
             return bot_action(view, name, self.rng)
-        return self.policies[name](view)
+        from .endgame import improve
+        return improve(view, self.policies[name](view), self.endgame)
 
     def new_deal(self) -> None:
         self.deal = self.game.start_deal()
@@ -211,7 +217,7 @@ class WebSession:
             return
         points_02 = self.deal.deal_points_by_team[Team.TEAM_0_2]
         points_13 = self.deal.deal_points_by_team[Team.TEAM_1_3]
-        self.last_deal_summary = f"Donne terminée: équipe 0/2 {points_02} points, équipe 1/3 {points_13} points."
+        self.last_deal_summary = f"Donne terminée. Vous +{points_02} · Adversaires +{points_13}."
         self.messages.append(self.last_deal_summary)
         if self.record:
             from .records import export_record
@@ -347,6 +353,8 @@ def _settings(session):
         _select("partenaire", "Partenaire", choices, session.partner),
         _select("adversaires", "Adversaires", choices, session.rivals),
         _select("vitesse", "Rythme des coups", {125: "Express", 450: "Rapide", 850: "Normal", 1500: "Lent"}, session.speed),
+        _select("fin", "Réseaux · trois derniers plis", {0: "Réseau seul", 12: "Recherche · 12 tirages",
+                                                      32: "Recherche · 32 tirages"}, session.endgame),
     ]
     toggles = {"chibre": "Chibre", "announcements": "Annonces", "stoeck": "Stöck", "cut_with_suit": "Coupe avec la couleur",
                "obenabe": "Obenabe", "undenufe": "Undenufe"}
@@ -405,7 +413,10 @@ def render_page(session: WebSession) -> str:
     elif deal.finished and session.table_trick is None:
         action = ('<button class="button primary" onclick="settings.showModal()">Rejouer</button>'
                   if session.game.is_game_over() else '<a class="button primary" href="/new">Nouvelle donne</a>')
-    announcements = " · ".join(f"J{a.player} {a.kind.value} {a.points}" for a in deal.revealed_announcements)
+    announcements = " · ".join(
+        f"J{a.player} {' '.join(format_card_plain(c) for c in a.cards)} ({a.points})"
+        for a in deal.revealed_announcements
+    )
     stock = " · ".join(f"J{p} stöck" for p in sorted(deal.revealed_stoeck))
     info = " · ".join(x for x in (announcements, stock) if x) or "Aucune annonce révélée"
     labels = [escape(BOT_LABELS.get(n, n)) for n in (session.partner, session.rivals)]
@@ -475,7 +486,7 @@ def _game_winner_html(game: GameState) -> str:
     winner = game.winning_team()
     if winner is None:
         return "Égalité" if game.is_game_over() else ""
-    label = "Vous gagnez" if winner == Team.TEAM_0_2 else "Eux gagnent"
+    label = "Vous gagnez" if winner == Team.TEAM_0_2 else "Les adversaires gagnent"
     return f"<p class=winner>{label} la partie</p>"
 
 
@@ -589,7 +600,7 @@ def _parse_card(value: str) -> Card | None:
 def run(host: str = "127.0.0.1", port: int = 8000, browser=False, folder=Path("runs/principal")) -> None:
     session = WebSession(folder=Path(folder))
     available = session.models()
-    best = next((name for name in ("best.pt", "imitation-best.pt", "last.pt") if name in available), "heuristique")
+    best = next((name for name in ("last.pt", "best.pt", "imitation-best.pt") if name in available), "heuristique")
     try:
         session.configure({"partenaire": [best], "adversaires": [best]})
     except (ValueError, RuntimeError, OSError, ImportError) as exc:

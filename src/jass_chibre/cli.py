@@ -50,6 +50,8 @@ def parser():
             c.add_argument("--contre", default="auto", help="Bots ou fichiers .pt séparés par des virgules")
             c.add_argument("--profils", default="romand")
             c.add_argument("--paires", type=int, default=100)
+            c.add_argument("--serie", action="store_true", help="Comparer toutes les générations à un bot fixe")
+            c.add_argument("--fin", type=int, default=0, help="Répartitions à étudier dans les trois derniers plis")
             c.add_argument("--parties", action="store_true", help="Jouer jusqu’à la cible")
             c.add_argument("--test-imitation", action="store_true", help="Ouvrir le jeu de test final")
             continue
@@ -154,6 +156,23 @@ def _evaluate(a):
     from .imitation import accuracy
     from .network import configure, load_model, read_state
     device = configure(a.device, a.threads, a.seed)
+    if a.serie:
+        from .learning import BENCHMARK_SEED
+        if a.fin or a.parties or a.test_imitation or a.contre != "auto" or a.modele != "auto":
+            raise ValueError("La série compare les générations seules à l’heuristique sur des donnes fixes")
+        generations = sorted(a.run.glob("gen-*.pt"))
+        if not generations:
+            raise ValueError("Aucune génération RL à comparer")
+        for key, opts in profiles(a.profils).items():
+            for filename in generations:
+                state = read_state(filename)
+                stats = evaluate(filename, "heuristique", opts, a.paires, BENCHMARK_SEED, device)
+                log_event(a.run, {"type": "repere", "modele": filename.name, "contre": "heuristique",
+                                   "generation": state["generation"], "donnes": state["deals"],
+                                   "profil": key, **stats})
+                print(f"{key} · {filename.name} · {stats['ecart']:+.2f} points · "
+                      f"{stats['taux_victoire']:.1%} de victoires", flush=True)
+        return
     name = a.modele if a.modele != "auto" else ("last.pt" if (a.run / "last.pt").exists() else "heuristique")
     item = _resolve(name, a.run)
     candidate = load_model(item, device) if isinstance(item, Path) else item
@@ -178,12 +197,13 @@ def _evaluate(a):
     for key, opts in profiles(a.profils).items():
         for label in rivals:
             opponent = _resolve(label, a.run)
-            result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties)
-            log_event(a.run, {"type": "evaluation", "profil": key, "modele": name, "contre": label,
+            result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties, endgame=a.fin)
+            display = f"{name} + fin {a.fin}" if a.fin else name
+            log_event(a.run, {"type": "evaluation", "profil": key, "modele": display, "contre": label,
                               "regles": opts.to_dict(), **result})
             ci = result["ic_points"]
             uncertainty = f"IC 95 % [{ci[0]:+.2f}, {ci[1]:+.2f}]" if ci else "IC non estimable"
-            print(f"{key} | {name} contre {label} | {a.paires} paires de {result['unite']}s | "
+            print(f"{key} | {display} contre {label} | {a.paires} paires de {result['unite']}s | "
                   f"{result['taux_victoire']:.1%} gagnées | {result['ecart']:+.2f} points | {uncertainty} | "
                   f"Elo relatif {result['elo_relatif']:+.1f}", flush=True)
 
