@@ -3,22 +3,9 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .model import Announcement, Card, Rank, Suit, Team, TrumpChoice
-from .rules import build_deck, card_points, compare_announcements, detect_announcements, determine_trick_winner, legal_cards, trick_points
-
-
-@dataclass(frozen=True)
-class GameOptions:
-    target_score: int = 1000
-    pique_double: bool = False
-
-    @staticmethod
-    def normal() -> "GameOptions":
-        return GameOptions(target_score=1000, pique_double=False)
-
-    @staticmethod
-    def with_pique_double() -> "GameOptions":
-        return GameOptions(target_score=1500, pique_double=True)
+from .model import Announcement, Card, Contract, NoTrump, Rank, Suit, Team, TrumpChoice
+from .options import GameOptions
+from .rules import build_deck, compare_announcements, detect_announcements, determine_trick_winner, legal_cards, trick_points
 
 
 @dataclass(frozen=True)
@@ -35,19 +22,24 @@ class PlayerView:
     hand: tuple[Card, ...]
     current_trick: tuple[tuple[int, Card], ...]
     last_trick: CompletedTrick | None
-    trump: Suit | None
+    trump: Contract | None
     revealed_announcements: tuple[Announcement, ...]
     revealed_stoeck: tuple[int, ...]
     score: tuple[int, int]
     dealer_starter: int | None
     chooser: int | None
+    history: tuple[CompletedTrick, ...] = ()
+    chibred_by: int | None = None
+    options: GameOptions = GameOptions()
+    trick_score: tuple[int, int] = (0, 0)
+    bonus_score: tuple[int, int] = (0, 0)
 
 
 @dataclass
 class DealState:
     hands: dict[int, list[Card]]
     dealer_starter: int
-    trump: Suit | None = None
+    trump: Contract | None = None
     chooser: int | None = None
     chibred_by: int | None = None
     current_leader: int | None = None
@@ -66,6 +58,18 @@ class DealState:
     finished: bool = False
     deal_points_by_team: dict[Team, int] = field(default_factory=lambda: {Team.TEAM_0_2: 0, Team.TEAM_1_3: 0})
 
+    options: GameOptions = GameOptions()
+
+    @property
+    def actor(self) -> int | None:
+        if self.finished:
+            return None
+        if self.trump is None:
+            return self.chooser if self.chooser is not None else self.dealer_starter
+        if self.current_leader is None:
+            raise ValueError("Aucune entame")
+        return (self.current_leader - len(self.current_trick)) % 4
+
     def choose_trump(self, player: int, choice: TrumpChoice) -> None:
         if self.trump is not None:
             raise ValueError("trump is already chosen")
@@ -74,6 +78,8 @@ class DealState:
         if player != self.chooser:
             raise ValueError(f"player {player} cannot choose now; expected {self.chooser}")
         if choice.chibre:
+            if not self.options.chibre or choice.suit is not None:
+                raise ValueError("Chibre non autorisé")
             if self.chibred_by is not None:
                 raise ValueError("re-chibrer is forbidden")
             self.chibred_by = player
@@ -81,28 +87,28 @@ class DealState:
             return
         if choice.suit is None:
             raise ValueError("a non-chibre choice must include a trump suit")
+        if not isinstance(choice.suit, (Suit, NoTrump)) or choice.suit not in self.options.contracts:
+            raise ValueError("Contrat non autorisé")
         self.trump = choice.suit
         self.current_leader = self.dealer_starter
-        self._index_stoeck_holders()
+        if self.options.stoeck and isinstance(self.trump, Suit):
+            self._index_stoeck_holders()
 
     def play_card(self, player: int, card: Card) -> None:
         if self.trump is None or self.current_leader is None:
             raise ValueError("trump must be chosen before playing")
         if self.finished:
             raise ValueError("deal is already finished")
-        if not self.current_trick:
-            expected = self.current_leader
-        else:
-            expected = (self.current_leader - len(self.current_trick)) % 4
+        expected = self.actor
         if player != expected:
             raise ValueError(f"player {player} cannot play now; expected {expected}")
         if card not in self.hands[player]:
             raise ValueError(f"player {player} does not hold {card}")
         current_cards = [played_card for _, played_card in self.current_trick]
-        if card not in legal_cards(self.hands[player], current_cards, self.trump):
+        if card not in legal_cards(self.hands[player], current_cards, self.trump, self.options):
             raise ValueError(f"illegal card {card} for player {player}")
 
-        if player not in self.revealed_players:
+        if self.options.announcements and player not in self.revealed_players:
             self.revealed_players.add(player)
             self.reveal_counter += 1
             self.revealed_announcements.extend(detect_announcements(self.hands[player], player, self.reveal_counter))
@@ -118,7 +124,7 @@ class DealState:
     def legal_cards_for(self, player: int) -> tuple[Card, ...]:
         if self.trump is None:
             raise ValueError("trump must be chosen before legal cards are available")
-        return legal_cards(self.hands[player], [card for _, card in self.current_trick], self.trump)
+        return legal_cards(self.hands[player], [card for _, card in self.current_trick], self.trump, self.options)
 
     def view_for(self, player: int, score: tuple[int, int]) -> PlayerView:
         if player not in range(4):
@@ -134,6 +140,12 @@ class DealState:
             score=score,
             dealer_starter=self.dealer_starter,
             chooser=self.chooser,
+            history=tuple(self.completed_tricks),
+            chibred_by=self.chibred_by,
+            options=self.options,
+            trick_score=(self.trick_points_by_team[0], self.trick_points_by_team[1]),
+            bonus_score=(self.ordinary_announcement_points_by_team[0] + self.stoeck_points_by_team[0],
+                         self.ordinary_announcement_points_by_team[1] + self.stoeck_points_by_team[1]),
         )
 
     def _finish_current_trick(self) -> None:
@@ -153,20 +165,16 @@ class DealState:
             self._finish_deal()
 
     def _finish_deal(self) -> None:
-        multiplier = 2 if self.trump == Suit.SPADES and self._pique_double_enabled else 1
+        assert self.trump is not None
+        multiplier = self.options.multiplier(self.trump)
         for team in Team:
             base = self.trick_points_by_team[team]
             if self.trick_wins_by_team[team] == 9:
-                base += 100
+                base += self.options.match_bonus
             self.deal_points_by_team[team] = (
                 base + self.ordinary_announcement_points_by_team[team] + self.stoeck_points_by_team[team]
             ) * multiplier
         self.finished = True
-
-    @property
-    def _pique_double_enabled(self) -> bool:
-        # Injecté par GameState au calcul final; False pour les DealState créés directement.
-        return getattr(self, "pique_double", False)
 
     def _score_ordinary_announcements(self) -> None:
         if not self.revealed_announcements:
@@ -210,14 +218,17 @@ class GameState:
     next_dealer_starter: int | None = None
 
     def start_deal(self, hands: dict[int, list[Card]] | None = None, seed: int | None = None) -> DealState:
+        if self.current_deal is not None:
+            raise ValueError("Une donne est déjà en cours")
+        if self.is_game_over():
+            raise ValueError("La partie est terminée")
         if hands is None:
             hands = deal_cards(seed)
         _validate_hands(hands)
         dealer = self.next_dealer_starter
         if dealer is None:
             dealer = holder_of(Card(Suit.DIAMONDS, Rank.SEVEN), hands)
-        deal = DealState(hands={player: list(cards) for player, cards in hands.items()}, dealer_starter=dealer, chooser=dealer)
-        setattr(deal, "pique_double", self.options.pique_double)
+        deal = DealState(hands={player: list(cards) for player, cards in hands.items()}, dealer_starter=dealer, chooser=dealer, options=self.options)
         self.current_deal = deal
         return deal
 

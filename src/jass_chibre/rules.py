@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .model import Announcement, AnnouncementKind, Card, Rank, Suit
+from .model import Announcement, AnnouncementKind, Card, Contract, NoTrump, Rank, Suit
+from .options import GameOptions
 
 JACK_OF_TRUMP_BONUS_NAME = "bour"
 NELL_BONUS_NAME = "nell"
@@ -76,27 +77,37 @@ FOUR_OF_A_KIND_POINTS: dict[Rank, int] = {
 }
 
 
+_DECK = tuple(Card(suit, rank) for suit in SUITS for rank in RANKS)
+
+
 def build_deck() -> tuple[Card, ...]:
-    return tuple(Card(suit, rank) for suit in SUITS for rank in RANKS)
+    return _DECK
 
 
-def card_points(card: Card, trump: Suit) -> int:
+def card_points(card: Card, trump: Contract) -> int:
+    if isinstance(trump, NoTrump):
+        if card.rank == Rank.EIGHT:
+            return 8
+        if trump == NoTrump.UNDENUFE and card.rank in (Rank.ACE, Rank.SIX):
+            return 11 if card.rank == Rank.SIX else 0
     return (TRUMP_POINTS if card.suit == trump else PLAIN_POINTS)[card.rank]
 
 
-def card_strength(card: Card, trump: Suit) -> int:
+def card_strength(card: Card, trump: Contract) -> int:
+    if trump == NoTrump.UNDENUFE:
+        return 8 - PLAIN_STRENGTH[card.rank]
     return (TRUMP_STRENGTH if card.suit == trump else PLAIN_STRENGTH)[card.rank]
 
 
-def is_bour(card: Card, trump: Suit) -> bool:
+def is_bour(card: Card, trump: Contract) -> bool:
     return card.suit == trump and card.rank == Rank.JACK
 
 
-def trick_points(cards: list[Card] | tuple[Card, ...], trump: Suit, is_last_trick: bool = False) -> int:
+def trick_points(cards: list[Card] | tuple[Card, ...], trump: Contract, is_last_trick: bool = False) -> int:
     return sum(card_points(card, trump) for card in cards) + (5 if is_last_trick else 0)
 
 
-def determine_trick_winner(lead_player: int, cards_in_order: list[Card] | tuple[Card, ...], trump: Suit) -> int:
+def determine_trick_winner(lead_player: int, cards_in_order: list[Card] | tuple[Card, ...], trump: Contract) -> int:
     if not cards_in_order:
         raise ValueError("cannot determine a winner for an empty trick")
     lead_suit = cards_in_order[0].suit
@@ -109,7 +120,7 @@ def determine_trick_winner(lead_player: int, cards_in_order: list[Card] | tuple[
     return (lead_player - winning_offset) % 4
 
 
-def _beats(candidate: Card, current: Card, lead_suit: Suit, trump: Suit) -> bool:
+def _beats(candidate: Card, current: Card, lead_suit: Suit, trump: Contract) -> bool:
     if candidate.suit == trump and current.suit != trump:
         return True
     if candidate.suit != trump and current.suit == trump:
@@ -121,63 +132,44 @@ def _beats(candidate: Card, current: Card, lead_suit: Suit, trump: Suit) -> bool
     return candidate.suit == lead_suit
 
 
-def legal_cards(hand: list[Card] | tuple[Card, ...], current_trick: list[Card] | tuple[Card, ...], trump: Suit) -> tuple[Card, ...]:
-    """Retourne les cartes légalement jouables.
-
-    Interprétation explicite du bour: le valet d'atout n'est jamais imposé pour
-    fournir/couper. Si c'est la seule carte de la couleur demandée, le joueur
-    peut le garder et jouer une autre carte.
-
-    Interprétation ajustée pour la variante testée dans l'interface: quand une
-    couleur non-atout est demandée, le joueur peut fournir ou couper même s'il
-    possède la couleur demandée. La sous-coupe reste interdite, sauf si elle est
-    le seul choix possible.
-    """
-    hand_tuple = tuple(hand)
+def legal_cards(
+    hand: list[Card] | tuple[Card, ...],
+    current_trick: list[Card] | tuple[Card, ...],
+    trump: Contract,
+    options: GameOptions = GameOptions(),
+) -> tuple[Card, ...]:
+    """Fournir, couper ou défausser selon le profil. Le bour seul peut rester en main."""
+    cards = tuple(hand)
     if not current_trick:
-        return hand_tuple
-
-    lead_suit = current_trick[0].suit
-    non_bour_follow_cards = tuple(card for card in hand_tuple if card.suit == lead_suit and not is_bour(card, trump))
-
-    if lead_suit == trump:
-        trump_cards = tuple(card for card in hand_tuple if card.suit == trump)
-        if non_bour_follow_cards:
-            return trump_cards
-        # Si la couleur demandée est l'atout, le bour seul ne force pas à fournir.
-        return hand_tuple
-
-    trump_cards = tuple(card for card in hand_tuple if card.suit == trump)
-    strongest_trump_in_trick = _strongest_trump(current_trick, trump)
-    if strongest_trump_in_trick is None:
-        if non_bour_follow_cards:
-            return non_bour_follow_cards + trump_cards
-        return hand_tuple
-
-    undertrumps = tuple(
-        card
-        for card in hand_tuple
-        if card.suit == trump and card_strength(card, trump) < card_strength(strongest_trump_in_trick, trump)
-    )
-    if non_bour_follow_cards:
-        candidates = non_bour_follow_cards + trump_cards
-    else:
-        candidates = hand_tuple
-    not_undertrumps = tuple(card for card in candidates if card not in undertrumps)
-    return undertrumps if not not_undertrumps else not_undertrumps
+        return cards
+    lead = current_trick[0].suit
+    follow = tuple(c for c in cards if c.suit == lead)
+    if isinstance(trump, NoTrump):
+        return follow or cards
+    if lead == trump:
+        return follow if any(not is_bour(c, trump) for c in follow) else cards
+    if follow and not options.cut_with_suit:
+        return follow
+    candidates = follow + tuple(c for c in cards if c.suit == trump) if follow else cards
+    if options.undercut == "free" or (
+        options.undercut == "all_trumps" and all(c.suit == trump for c in cards)
+    ):
+        return candidates
+    strongest = _strongest_trump(current_trick, trump)
+    if strongest is None:
+        return candidates
+    allowed = tuple(c for c in candidates if c.suit != trump
+                    or card_strength(c, trump) > card_strength(strongest, trump))
+    return allowed or candidates
 
 
-def _strongest_trump(cards: list[Card] | tuple[Card, ...], trump: Suit) -> Card | None:
+def _strongest_trump(cards: list[Card] | tuple[Card, ...], trump: Contract) -> Card | None:
     trumps = [card for card in cards if card.suit == trump]
     return max(trumps, key=lambda card: card_strength(card, trump), default=None)
 
 
 def detect_announcements(hand: list[Card] | tuple[Card, ...], player: int, reveal_order: int = 0) -> tuple[Announcement, ...]:
-    """Détecte toutes les annonces ordinaires valides d'une main.
-
-    Les suites sont toutes les sous-suites contiguës de longueur >= 3 dans une
-    même couleur; cela respecte la règle de réutilisation des cartes.
-    """
+    """Une annonce par suite maximale. Un carré peut réutiliser une carte."""
     cards = tuple(hand)
     announcements: list[Announcement] = []
     by_suit: dict[Suit, list[Card]] = defaultdict(list)
@@ -196,22 +188,15 @@ def detect_announcements(hand: list[Card] | tuple[Card, ...], player: int, revea
                 end += 1
             run = ordered[start : end + 1]
             if len(run) >= 3:
-                for i in range(len(run)):
-                    for j in range(i + 2, len(run)):
-                        seq_ranks = run[i : j + 1]
-                        seq_cards = tuple(ranks_present[rank] for rank in seq_ranks)
-                        points = 100 if len(seq_cards) >= 5 else 50 if len(seq_cards) == 4 else 20
-                        announcements.append(
-                            Announcement(
-                                kind=AnnouncementKind.SEQUENCE,
-                                player=player,
-                                cards=seq_cards,
-                                points=points,
-                                highest_rank=seq_ranks[-1],
-                                suit=suit,
-                                reveal_order=reveal_order,
-                            )
-                        )
+                announcements.append(Announcement(
+                    kind=AnnouncementKind.SEQUENCE,
+                    player=player,
+                    cards=tuple(ranks_present[rank] for rank in run),
+                    points=100 if len(run) >= 5 else 50 if len(run) == 4 else 20,
+                    highest_rank=run[-1],
+                    suit=suit,
+                    reveal_order=reveal_order,
+                ))
             start = end + 1
 
     for rank, rank_cards in by_rank.items():
@@ -229,14 +214,14 @@ def detect_announcements(hand: list[Card] | tuple[Card, ...], player: int, revea
     return tuple(announcements)
 
 
-def compare_announcements(left: Announcement, right: Announcement, trump: Suit) -> int:
+def compare_announcements(left: Announcement, right: Announcement, trump: Contract) -> int:
     """Compare deux annonces. Retourne 1 si left gagne, -1 si right gagne, 0 si strictement égales."""
     left_key = _announcement_key(left, trump)
     right_key = _announcement_key(right, trump)
     return (left_key > right_key) - (left_key < right_key)
 
 
-def _announcement_key(announcement: Announcement, trump: Suit) -> tuple[int, int, int, int, int]:
+def _announcement_key(announcement: Announcement, trump: Contract) -> tuple[int, int, int, int, int]:
     return (
         announcement.points,
         announcement.length,

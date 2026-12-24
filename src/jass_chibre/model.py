@@ -11,6 +11,18 @@ class Suit(str, Enum):
     CLUBS = "trefle"
 
 
+class NoTrump(str, Enum):
+    OBENABE = "obenabe"
+    UNDENUFE = "undenufe"
+
+
+Contract = Suit | NoTrump
+# Ordre HSLU/jass-kit, stable pour les fichiers de données et les poids.
+CONTRACTS: tuple[Contract, ...] = (
+    Suit.DIAMONDS, Suit.HEARTS, Suit.SPADES, Suit.CLUBS, NoTrump.OBENABE, NoTrump.UNDENUFE
+)
+
+
 class Rank(str, Enum):
     SIX = "6"
     SEVEN = "7"
@@ -47,11 +59,11 @@ class Team(int, Enum):
 class TrumpChoice:
     """Choix d'atout: couleur directe ou chibre vers le partenaire."""
 
-    suit: Suit | None = None
+    suit: Contract | None = None
     chibre: bool = False
 
     @staticmethod
-    def direct(suit: Suit) -> "TrumpChoice":
+    def direct(suit: Contract) -> "TrumpChoice":
         return TrumpChoice(suit=suit, chibre=False)
 
     @staticmethod

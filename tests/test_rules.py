@@ -143,7 +143,7 @@ def test_undercut_is_forbidden_unless_only_possible_choice():
     assert set(legal_cards(only_undertrumps, trick, trump)) == set(only_undertrumps)
 
 
-def test_detects_reusable_sequences_and_four_of_a_kind():
+def test_five_counts_once_and_can_overlap_four_of_a_kind():
     hand = [
         c(Suit.CLUBS, Rank.SIX),
         c(Suit.CLUBS, Rank.SEVEN),
@@ -160,7 +160,7 @@ def test_detects_reusable_sequences_and_four_of_a_kind():
     sequence_points = sorted(a.points for a in announcements if a.kind == AnnouncementKind.SEQUENCE)
     square = [a for a in announcements if a.kind == AnnouncementKind.FOUR_OF_A_KIND]
 
-    assert sequence_points == [20, 20, 20, 50, 50, 100]
+    assert sequence_points == [100]
     assert len(square) == 1
     assert square[0].points == 150
 
@@ -187,7 +187,7 @@ def test_announcements_are_revealed_on_first_play_and_only_winning_team_scores()
     deal.play_card(1, c(Suit.DIAMONDS, Rank.ACE))
 
     assert deal.announcement_winning_team == Team.TEAM_1_3
-    assert deal.ordinary_announcement_points_by_team[Team.TEAM_1_3] == 90
+    assert deal.ordinary_announcement_points_by_team[Team.TEAM_1_3] == 50
     assert deal.ordinary_announcement_points_by_team[Team.TEAM_0_2] == 0
 
 

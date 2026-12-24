@@ -2,7 +2,8 @@
 
 from .bots import choose_first_legal_card, choose_first_trump, play_bot_turn
 from .engine import DealState, GameOptions, GameState, PlayerView
-from .model import Announcement, AnnouncementKind, Card, Rank, Suit, Team, TrumpChoice
+from .options import PROFILES, profile
+from .model import Announcement, AnnouncementKind, Card, Contract, NoTrump, Rank, Suit, Team, TrumpChoice
 from .rules import (
     JACK_OF_TRUMP_BONUS_NAME,
     NELL_BONUS_NAME,
@@ -28,6 +29,10 @@ __all__ = [
     "PlayerView",
     "play_bot_turn",
     "Rank",
+    "Contract",
+    "NoTrump",
+    "PROFILES",
+    "profile",
     "Suit",
     "Team",
     "TrumpChoice",
