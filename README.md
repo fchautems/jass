@@ -1,89 +1,88 @@
-# Jass Chibre romand
+# Jass suisse · Chibre romand
 
-Ce dépôt contient une première version de moteur de jeu pour le **Jass suisse, variante Chibre romand à 4 joueurs**. L'objectif de cette étape est de poser un noyau de règles fiable avant d'ajouter des bots ou une IA entraînable.
+Jouez à quatre, avec un partenaire et deux adversaires pilotés par l’ordinateur. Le programme se lance en local dans le navigateur. Un même réseau apprend à choisir l’atout, à chibrer et à jouer les cartes selon les règles de la table.
 
-## État actuel
+**Sur un PC déjà équipé d’une sauvegarde**, double-cliquez sur **`JOUER.bat`** pour jouer ou sur **`REPRENDRE.bat`** pour prolonger l’entraînement. Les deux utilisent la série active. La sauvegarde, les parties privées et les modèles restent sur votre disque. Une copie Git seule ne les contient pas.
 
-Le moteur implémente :
+## Première installation sur Windows
 
-- 4 joueurs et 2 équipes fixes : `0 + 2` contre `1 + 3` ;
-- paquet de 36 cartes, distribution de 9 cartes par joueur ;
-- premier donneur/choisisseur déterminé par le détenteur du `7 de carreau` ;
-- rotation du donneur/choisisseur en sens inverse des aiguilles d'une montre après une donne terminée ;
-- choix direct de l'atout ou `chibre` vers le partenaire, sans re-chibre ;
-- force et points des cartes à l'atout et hors-atout ;
-- validation des plis, fourniture, coupe possible avec atout, défausse et sous-coupe interdite ;
-- exception du bour : le valet d'atout n'est jamais forcé ;
-- points de plis, dernier pli à +5 et match à +100 ;
-- fin de partie à 1000 points en mode normal, avec détection de l'équipe gagnante ;
-- annonces automatiques révélées à la première carte posée par chaque joueur ;
-- comparaison des annonces et attribution des annonces ordinaires à l'équipe gagnante ;
-- stöck révélé automatiquement à la pose de la seconde carte roi/dame d'atout ;
-- option future `pique double` via `GameOptions.with_pique_double()` ;
-- vue joueur limitée (`PlayerView`) pour ne pas exposer les mains cachées ni tous les anciens plis.
+1. Placez le projet sur le disque qui doit héberger le jeu et ses sauvegardes, son environnement Python, ses données et les fichiers temporaires. Par exemple `F:\_Projets\jass`. Installez Python 3.12 x64 avec l’option PATH si nécessaire. L’installateur accepte Python 3.11 à 3.13.
+2. Lancez **`INSTALLER.bat`**. Prévoyez une connexion et plusieurs Go libres pour PyTorch. La fenêtre indique le périphérique réellement testé. L’installateur crée `.venv`, vérifie le calcul et lance les tests. Il laisse le Python système et le pilote en place.
+3. Pour obtenir votre premier modèle, lancez successivement **`PREPARER_DONNEES.bat`**, **`PREENTRAINER.bat`**, puis **`ENTRAINER.bat`**. Attendez la fin de chaque étape. Sans corpus humain autorisé, la première étape produit 1 024 démonstrations du bot heuristique. L’imitation dure par défaut quatre époques. Le premier entraînement par équipes ajoute 2 048 donnes.
+4. Ouvrez **`JOUER.bat`**. Sans modèle, le jeu propose déjà des bots classiques. Avec un réseau, la table utilise par défaut le réseau actuel et une recherche sur les trois derniers plis. Dans **Nouvelle partie**, choisissez la variante, le partenaire, les adversaires, le rythme et la recherche. Les cartes jouables sont mises en évidence. La partie romande s’arrête après la donne où une équipe atteint 1 000 points.
 
-## Points d'interprétation à confirmer
+Laissez la fenêtre de commande de la table ouverte pendant la partie. Si le navigateur ne s’ouvre pas, allez sur [la table locale](http://127.0.0.1:8000/). Pour changer de port, utilisez `.\JOUER.bat --port 8010` depuis PowerShell dans le dossier du projet. Les anciens lanceurs `run_jass.bat` et `run_jass.py` restent disponibles.
 
-La règle demande de ne pas inventer silencieusement une règle ambiguë. Les choix suivants sont donc documentés explicitement :
+## Continuer à entraîner
 
-1. **Suites et réutilisation des cartes** : le moteur détecte toutes les sous-suites contiguës valides de longueur au moins 3 dans une même couleur. Par exemple, une suite `6-7-8-9-10` compte la suite de 5, les deux suites de 4 et les trois suites de 3. Cela maximise la règle « une même carte peut participer à plusieurs annonces ».
-2. **Coupe même avec la couleur demandée** : l'interface et le moteur autorisent maintenant de couper avec un atout même si le joueur possède aussi la couleur demandée. La sous-coupe reste interdite sauf si elle est le seul choix possible.
-3. **Bour jamais forcé** : le moteur exclut le bour des obligations de fournir/couper. Si l'atout est demandé et que le joueur ne possède que le bour comme atout, il peut jouer une autre carte de sa main.
-4. **Pique double** : l'option double actuellement l'ensemble des points de la donne calculés par le moteur, y compris plis, match, annonces ordinaires et stöck. Si la variante pratiquée ne double qu'une partie de ces points, il faudra ajuster cette option.
+| Double-clic | Effet |
+|---|---|
+| `REPRENDRE.bat` | Termine une imitation interrompue ou ajoute 2 048 donnes à l’apprentissage par équipes. Après une imitation terminée, passe à cette seconde phase. |
+| `ENTRAINER.bat` | Démarre ou prolonge l’apprentissage par équipes. Sans imitation préalable, part de poids aléatoires. |
+| `STATISTIQUES.bat` | Affiche [les courbes locales](http://127.0.0.1:8001/) et les résultats enregistrés. Peut rester ouvert pendant l’entraînement. |
+| `EVALUER.bat` | Évalue le réseau seul sur le Chibre romand face aux bots et, si disponibles, aux anciennes générations. |
+| `RUNPOD.bat` | Vérifie la préparation locale du transfert. Aucune location ni dépense automatique. |
 
-Ces points sont volontairement visibles pour pouvoir les corriger avant d'entraîner des IA sur une règle différente de la variante souhaitée.
+Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisissez **une** commande.
 
-## Utilisation rapide
-
-```python
-from jass_chibre import GameState, Suit, TrumpChoice
-
-jeu = GameState()
-donne = jeu.start_deal(seed=42)
-donne.choose_trump(donne.chooser, TrumpChoice.direct(Suit.HEARTS))
-
-joueur = donne.current_leader
-cartes_legales = donne.legal_cards_for(joueur)
-donne.play_card(joueur, cartes_legales[0])
+```powershell
+.\REPRENDRE.bat --secondes 1800
+.\REPRENDRE.bat --donnes 10000
+.\REPRENDRE.bat --parties 100
+.\REPRENDRE.bat --continu
 ```
 
-## Interface web minimale
+Pour arrêter, faites **Ctrl+C une fois** et attendez le message de sauvegarde. Les limites de temps s’appliquent entre les lots. Une évaluation en cours peut prendre un peu plus de temps. Les sauvegardes sont automatiques toutes les 30 secondes entre les lots, aux générations et en fin d’exécution. Évitez de fermer la fenêtre de force. Le verrou de la série évite deux écritures d’entraînement concurrentes.
 
-Pour tester plus concrètement le moteur, une petite interface HTML sans dépendance externe est disponible. C'est le choix le plus simple à ce stade: pas de dépendance graphique Python à installer, ouverture dans un navigateur, et réutilisable plus tard pour une interface web plus propre. Elle lance une partie avec le joueur humain en position `0` et trois bots naïfs pour les joueurs `1`, `2` et `3`.
+### Quelle sauvegarde utiliser ?
 
-Lancement le plus simple depuis la racine du projet :
+- `runs/principal` est le dossier initial. `runs/actif.json` désigne la série active lorsqu’il existe. `--run runs/principal` permet de revenir explicitement à la première série pour une commande.
+- `last.pt` est l’état de reprise complet avec poids, optimiseur, progression, tirages et scores des tables. Conservez **tout le dossier** pour garder aussi les adversaires et les mesures. L’imitation interrompue nécessite en plus son corpus exact dans `donnees`.
+- `best.pt` est le champion des comparaisons en RL. `gen-*.pt` conserve les générations, dont la génération zéro au début du RL. `imitation-best.pt` est le meilleur réseau d’après la validation supervisée. Pour jouer avec un autre modèle, choisissez-le dans **Nouvelle partie**. Relancez la table après entraînement pour charger les nouveaux poids.
+- Pour un essai indépendant à partir de poids existants, utilisez un nom neuf. La commande suivante initialise un nouvel optimiseur et laisse l’ancienne série intacte.
 
-```bash
-python run_jass.py
+```powershell
+.\ENTRAINER.bat --depuis runs/principal/last.pt --run runs/essai --profils romand,pique --donnes 4096
+.\JOUER.bat --run runs/essai
 ```
 
-Sur Windows, il est aussi possible de double-cliquer sur `run_jass.bat` ou de lancer :
+### Apprendre de ses propres parties
 
-```bat
-run_jass.bat
+Cochez **Enregistrer mes donnes sur ce PC pour l’imitation** dans **Nouvelle partie**. Seules les donnes terminées sont conservées. Les choix de la place humaine servent de cibles. L’enregistrement seul ne change pas le modèle. Après plusieurs parties, relancez la préparation puis le préentraînement. Par défaut, le journal local est ajouté aux démonstrations. Pour l’utiliser seul, lancez `.\PREPARER_DONNEES.bat --donnes 0 --local donnees/table.jsonl`. Il faut assez de parties pour alimenter l’ensemble d’entraînement.
+
+Après un entraînement par équipes ou en cas de changement de corpus, un double-clic sur `PREENTRAINER.bat` crée une série distincte avec les poids actuels. Les prochains double-clics utilisent la nouvelle série après sauvegarde. Conservez les dossiers antérieurs. Pour les archives externes, les droits à vérifier et le filtre des joueurs, lisez [Données et droits](DONNEES.md).
+
+## Mesurer le niveau
+
+```powershell
+.\EVALUER.bat --profils tous --paires 150
+.\EVALUER.bat --serie --paires 384
+.\EVALUER.bat --contre heuristique --parties --paires 120 --fin 12 --seed 70007 --device cpu
 ```
 
-Le lanceur ouvre le navigateur automatiquement sur <http://127.0.0.1:8000>. La commande directe reste possible :
+La première commande examine chaque variante séparément. La deuxième rejoue les générations face au même adversaire sur les mêmes tirages. La troisième évalue la configuration de la table sur 240 parties complètes, en échangeant les équipes pour chaque paire. Les parties complètes sont plus lentes que les donnes isolées. L’option `--test-imitation` sert au contrôle final sur le corpus réservé. Évitez de choisir les réglages sur ce test.
 
-```bash
-PYTHONPATH=src python -m jass_chibre.webapp
+Lisez surtout l’écart de points et son intervalle à 95 %, puis les victoires. Une perte d’entraînement qui baisse ne prouve pas que le réseau joue mieux. Le niveau Elo est relatif au seul adversaire évalué. [Résultats, limites et commandes de validation](RESULTATS.md).
+
+## Réglages et architecture
+
+- Un seul réseau PyTorch partage ses poids entre les couleurs. Il reçoit la main du joueur, l’historique public, les annonces révélées, les scores et les règles. Les actions illégales sont masquées. Le moteur, le rejeu et la table utilisent la même vue du joueur.
+- L’imitation donne davantage de poids aux décisions d’atout, plus rares. Le RL utilise PPO avec une politique et une valeur communes, une récompense par équipe sur le différentiel de points et un bonus de fin de partie. Les partenaires apprennent ensemble. Les adversaires alternent entre le modèle courant, d’anciennes générations et des bots.
+- Par défaut, le premier profil est `romand`. Un profil de plus devient accessible toutes les 2 048 donnes (`--palier`). Une fois plusieurs profils disponibles, le premier reçoit environ la moitié des donnes. L’ordre se règle au lancement avec `--profils romand,pique,tournoi,ouvert,strict,libre`. Pour changer les règles d’une série déjà engagée, démarrez un essai avec `--depuis`. Voir [Règles et profils JSON](RULES.md).
+- Sur GTX 1070 Ti, l’installation automatique utilise PyTorch 2.7.1 avec CUDA 11.8. `.\INSTALLER.bat --device cpu` force l’installation CPU. `--device cpu` sur une commande d’entraînement suffit pour calculer sur CPU avec la version CUDA installée. `.\.venv\Scripts\python.exe jass.py diagnostic` contrôle le calcul.
+- En RL, les réglages initiaux sont 192 tables sur CUDA ou 96 sur CPU, des mini-lots de 1 024 décisions et jusqu’à 3 passes. `--tables`, `--lot`, `--passes` et `--workers` permettent de les adapter. Avec un processus, les décisions sont groupées sur le périphérique choisi. Avec plusieurs processus, la simulation et les décisions passent sur CPU et les gradients restent sur le périphérique choisi. Comparez les donnes par seconde avant d’augmenter le nombre de processus.
+- `--generation` règle l’intervalle entre générations et `--selection` le nombre de paires de sélection. Le premier profil sert à la sélection. Les réglages RL sont sauvegardés avec la série. La [série de validation](RESULTATS.md) emploie des intervalles plus courts pour tester les six profils et la sélection en quelques minutes. Pour espacer les évaluations sur cette série, utilisez par exemple `.\REPRENDRE.bat --generation 4096 --selection 96 --donnes 16384`. `--help` détaille les paramètres de chaque lanceur.
+
+## Transfert, tests et reprise du projet
+
+Le [guide RunPod](RUNPOD.md) décrit la copie locale vérifiée, l’envoi sur un pod Linux déjà démarré, la durée, le budget estimatif, l’arrêt demandé au fournisseur et la récupération dans un nouveau dossier. Pour un essai sur Linux avec PyTorch et NumPy installés, les mêmes commandes passent par `python jass.py`, par exemple `python jass.py reprendre --device cpu --donnes 64` dans un dossier restauré.
+
+Les modules de jeu et de décision sont séparés des interfaces. Le cœur ne dépend pas du navigateur. Les tests se lancent depuis la racine du projet.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+$env:PYTHONPATH = "$PWD\src"
+.\.venv\Scripts\python.exe -m jass_chibre.validation --donnes 12000
 ```
 
-Cette interface permet déjà de :
-
-- voir sa main dès le départ ;
-- choisir l'atout ou chibrer quand le joueur humain est le choisisseur ;
-- cliquer uniquement sur les cartes légalement jouables ;
-- laisser les trois bots jouer automatiquement, carte par carte, avec une courte pause entre les actions ;
-- voir une table simplifiée en carré avec les positions des joueurs ;
-- voir le pli en cours rester sur le plateau quelques secondes après la 4e carte, puis passer dans le dernier pli sous forme de cartes ;
-- voir les points de plis de la donne séparés des annonces et du stöck : les plis restent plafonnés à 157 hors match, annonces et stöck.
-- voir quand la partie est terminée et quelle équipe a gagné après avoir atteint 1000 points.
-
-Les bots sont volontairement simples : ils choisissent une couleur d'atout selon les points potentiels de leur main et jouent une carte légale déterministe. Ils servent à tester les règles, pas à bien jouer.
-
-## Tests
-
-```bash
-pytest -q
-```
+[État du projet](PROJECT_STATE.md) · [Règles](RULES.md) · [Données](DONNEES.md) · [Résultats](RESULTATS.md) · [RunPod](RUNPOD.md)

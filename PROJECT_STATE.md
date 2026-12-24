@@ -48,4 +48,11 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 
 - 72 tests passent. `REPRENDRE.bat` prolonge la série active. `PREENTRAINER.bat` après une phase RL ou pour un corpus différent démarre une série séparée en important les poids. Le choix est enregistré dans `runs/actif.json` après sauvegarde. La série d’origine reste accessible par `--run runs/principal`.
 - Les limites courtes en nombre de parties utilisent un nombre réduit de tables. La reprise du RL conserve le réglage des lots sauf modification explicite. Une imitation interrompue peut aussi s’arrêter à la validation entre deux blocs.
-- À vérifier avant livraison — exécution depuis une archive Git propre, avec les dépendances isolées du projet.
+- Contrôle depuis `git archive 93dbdba`, code extrait sur F: dans un dossier neuf, dépendances du même environnement Python isolé. Table sans dépendances via `python -S`, 72 tests passés, puis 48 démonstrations, 1 époque, PPO de 24 + 12 donnes, comparaison à 5 adversaires. Paquet restauré à l’étape 13 dans un nouveau dossier, reprise jusqu’à 16 avec 37 donnes. La série utilisateur n’a pas été modifiée.
+- Sauvegarde initiale privée vérifiée sur le PC dans `.local/transferts/depart-origine-690.zip`. Le fichier `last.pt` de cette archive est identique à celui de la série au moment de la livraison. Pour en retrouver une copie indépendante, exécuter `.\RUNPOD.bat restaurer --archive .local/transferts/depart-origine-690.zip --dest runs/origine690` puis `.\JOUER.bat --run runs/origine690`. Ce mode reste local.
+
+## Pour continuer
+
+1. Le [guide](README.md) et les [mesures](RESULTATS.md) décrivent les lanceurs et les expériences. Sur le PC d’origine, utiliser directement `JOUER.bat` ou `REPRENDRE.bat`. Après une récupération Git seule, installer et reconstituer une série ou restaurer une sauvegarde personnelle. Les poids et corpus ne font pas partie du dépôt.
+2. L’entraînement intensif est réservé à l’utilisateur. Après plusieurs générations, comparer leurs résultats à adversaire fixe puis sur de nouvelles paires, surtout pour le profil ouvert. La supériorité à long terme du PPO reste à établir. Aucun essai contre des joueurs humains.
+3. Pour l’imitation humaine, utiliser le journal local volontaire ou des archives dûment autorisées. Aucun entraînement sur les miroirs Swisslos. Le parcours Linux, le transfert SSH et l’arrêt sur pod réel restent à valider lors d’une session expressément décidée par le propriétaire. La partie mobile reste hors périmètre.
