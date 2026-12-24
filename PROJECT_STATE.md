@@ -33,7 +33,11 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - EVALUER sur les six profils et cinq adversaires à 150 paires. Réseau actuel romand contre aléatoire +62,89 points par donne, contre simple +17,57, contre heuristique −0,08 avec IC 95 % [−4,34, +4,18]. Résultats archivés localement dans `runs/principal/mesures.jsonl`. Deux processus de collecte CPU testés dans un dossier séparé, reprise sur GPU.
 - Dans Chrome sans fenêtre, partie courte à six contrats puis partie romande à 1 000 points en dix donnes (1 059 contre 1 111). 90 cartes à la place humaine pilotées par le script. Redémarrage en profil strict, collecte de test temporaire et tableau de bord contrôlés. Artefacts locaux sous `.local/verification`.
 
+## RunPod préparé, aucune location
+
+- `RUNPOD.bat` lance un diagnostic hors ligne par défaut. [RUNPOD.md](RUNPOD.md) décrit les transferts sur liste positive, le contrôle SSH, les sauvegardes et la supervision autonome d’un pod déjà démarré. Aucun démarrage de ressource payante, aucune suppression de volume.
+- 62 tests passés. Empreintes et exclusions vérifiées. Archive réelle locale de l’étape 690 restaurée dans un dossier neuf, puis reprise de 16 donnes sur CPU jusqu’à 693. Arrêt et panne du superviseur simulés avec des substituts locaux, sans compte ni pod réel. La tarification reste estimée à partir du prix saisi.
+
 ## Prochaines étapes
 
-3. Finaliser le transfert et la supervision RunPod, vérifier localement sans location.
-4. Vérification finale des parcours et limites. L’entraînement intensif revient à l’utilisateur.
+4. Évaluer la qualité d’une recherche de fin de donne, finaliser la documentation et vérifier les parcours. L’entraînement intensif revient à l’utilisateur.
