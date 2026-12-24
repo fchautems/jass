@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -55,6 +56,7 @@ def parser():
             c.add_argument("--test-imitation", action="store_true", help="Ouvrir le jeu de test final")
             continue
         c.add_argument("--secondes", type=float, help="Arrêt propre à la fin du lot")
+        c.add_argument("--sans-navigateur", action="store_true", help="Ne pas ouvrir le suivi graphique")
         c.add_argument("--sauvegarde", type=float, default=30, help="Intervalle en secondes")
         c.add_argument("--lr", type=float, help="Taux initial de la phase")
         if name != "reprendre":
@@ -77,6 +79,8 @@ def parser():
     for name in ("jouer", "statistiques"):
         c = commands.add_parser(name, help="Ouvrir la table" if name == "jouer" else "Voir les mesures locales")
         c.add_argument("--port", type=int, default=8000 if name == "jouer" else 8001)
+        if name == "statistiques":
+            c.add_argument("--automatique", action="store_true", help=argparse.SUPPRESS)
         c.add_argument("--sans-navigateur", action="store_true")
         c.add_argument("--run", type=Path)
     return p
@@ -139,9 +143,18 @@ def _train(a, automatic):
             run.model.load_state_dict(base["model"])
             run.meta["origine"] = origin.name
         print("Entraînement sur", run.device, "dans", a.run.resolve(), flush=True)
+        if os.environ.get("JASS_SUIVI") == "1" and not a.sans_navigateur:
+            from .dashboard import follow
+            run.visual = True
+            print("Suivi graphique ouvert automatiquement. Pour arrêter, utilisez « Sauvegarder et arrêter » "
+                  "dans le navigateur ou Ctrl+C ici.", flush=True)
+            follow(a.run)
         if a.command == "preentrainer" or (a.command == "reprendre" and run.meta["phase"] == "imitation"):
             if not (a.donnees / "actif.json").exists():
                 raise ValueError("Corpus absent. Lancer PREPARER_DONNEES.")
+            epoch = run.meta["epoch"]
+            target = run.meta.get("target", epoch)
+            stop.watch(run, "epoch", epoch, target-epoch if target > epoch else getattr(a, "epoques", 4))
             pretrain(run, a.donnees, stop, epochs=getattr(a, "epoques", 4), batch=256 if a.lot is None else a.lot,
                      lr=a.lr if a.lr is not None else (0.0003 if base else 0.002),
                      save_every=a.sauvegarde, resume=a.command == "reprendre")
@@ -172,6 +185,15 @@ def _train(a, automatic):
                        "epochs": 3, "stage": 2048, "gate": 64, "workers": 1,
                        "generation": 2048 if a.generation is None else a.generation}
                 cfg.update({k: v for k, v in overrides.items() if v is not None})
+            if count is not None:
+                stop.watch(run, "deals", run.meta["deals"], count)
+            elif a.parties is not None:
+                stop.watch(run, "games", run.meta.get("games", 0), a.parties)
+            elif a.secondes is not None:
+                stop.watch(run, "time", 0, a.secondes)
+            else:
+                stop.watch(run, "continuous", run.meta["deals"], None, interval=cfg["generation"],
+                           upcoming=run.meta.get("next_generation", cfg["generation"]))
             learn(run, stop, profiles=profiles(a.profils or "tous"), deals=count, games=a.parties,
                   workers=cfg.get("workers", 1), parallel=cfg["parallel"], minibatch=cfg["minibatch"],
                   epochs=cfg["epochs"], lr=a.lr if a.lr is not None else 0.0003, stage=cfg["stage"],
@@ -196,7 +218,7 @@ def _resolve(name, run):
 def _evaluate(a):
     from .checkpoints import log_event
     from .dataset import current_dataset
-    from .evaluation import evaluate
+    from .evaluation import Benchmark, evaluate
     from .imitation import accuracy
     from .network import configure, load_model, read_state
     device = configure(a.device, a.threads, a.seed)
@@ -208,9 +230,10 @@ def _evaluate(a):
         if not generations:
             raise ValueError("Aucune génération RL à comparer")
         for key, opts in profiles(a.profils).items():
+            benchmark = Benchmark(a.run, opts, a.paires, BENCHMARK_SEED, device)
             for filename in generations:
                 state = read_state(filename)
-                stats = evaluate(filename, "heuristique", opts, a.paires, BENCHMARK_SEED, device)
+                stats = benchmark.measure(filename)
                 log_event(a.run, {"type": "repere", "modele": filename.name, "contre": "heuristique",
                                    "generation": state["generation"], "donnes": state["deals"],
                                    "profil": key, **stats})
@@ -244,6 +267,7 @@ def _evaluate(a):
             result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties, endgame=a.fin)
             display = f"{name} + fin {a.fin}" if a.fin else name
             log_event(a.run, {"type": "evaluation", "profil": key, "modele": display, "contre": label,
+                              **getattr(candidate, "snapshot", {}),
                               "regles": opts.to_dict(), **result})
             ci = result["ic_points"]
             uncertainty = f"IC 95 % [{ci[0]:+.2f}, {ci[1]:+.2f}]" if ci else "IC non estimable"
@@ -263,7 +287,7 @@ def main(argv=None):
             run(port=a.port, browser=not a.sans_navigateur, folder=a.run)
         elif a.command == "statistiques":
             from .dashboard import serve
-            serve(a.run, port=a.port, browser=not a.sans_navigateur)
+            serve(a.run, port=a.port, browser=not a.sans_navigateur, automatic=a.automatique)
         elif a.command == "preparer":
             _prepare(a)
         elif a.command == "telecharger":

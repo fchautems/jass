@@ -250,6 +250,9 @@ class JassRequestHandler(BaseHTTPRequestHandler):
             self._post()
 
     def _post(self):
+        if self.path == "/stats/arreter":
+            from .dashboard import stop_request
+            return stop_request(self, self.session.folder)
         if self.path != "/partie" or self.headers.get("Sec-Fetch-Site", "same-origin") == "cross-site":
             return self.send_error(403)
         try:
@@ -276,6 +279,9 @@ class JassRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/stats":
             from .dashboard import page
             return self._send_html(page(session.folder))
+        if parsed.path == "/stats/live":
+            from .dashboard import live_json
+            return self._send_html(live_json(session.folder), "application/json")
         if session.deal is None:
             session.new_deal()
         try:

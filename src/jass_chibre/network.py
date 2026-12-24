@@ -120,6 +120,8 @@ def load_model(path: Path, device="cpu"):
     with torch.random.fork_rng(devices=[]):
         model = JassNet(state["hidden"])
     model.load_state_dict(state["model"])
+    info = state.get("training", state)
+    model.snapshot = {"generation": info.get("generation"), "donnes": info.get("deals"), "etape": info.get("step")}
     if not all(torch.isfinite(param).all() for param in model.parameters()):
         raise ValueError("Poids invalides")
     return model.to(device).eval()

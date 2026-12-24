@@ -44,7 +44,8 @@ def summarize(margins):
     }
 
 
-def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", batch_size=128, full=False, endgame=0):
+def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", batch_size=128, full=False, endgame=0,
+             pair_means=None):
     """Chaque camp reçoit les deux lots de mains, à entame et série de tirages identiques."""
     if pairs < 1 or batch_size < 1:
         raise ValueError("Effectifs positifs requis")
@@ -82,8 +83,41 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
                     margins[idx, swap] = score[swap] - score[1-swap]
             pending = following
     elapsed = max(perf_counter() - start, 1e-9)
+    if pair_means is not None:
+        pair_means.extend(margins.mean(axis=1))
     return {**summarize(margins), "unite": "partie" if full else "donne", "graine": seed,
             "donnes_jouees": played, "donnes_s": round(played / elapsed, 2)}
+
+
+def progress(current, baseline):
+    """Les deux versions affrontent le même bot sur chaque paire de donnes."""
+    if not len(current) or len(current) != len(baseline):
+        raise ValueError("Distributions non comparables")
+    differences = np.asarray(current) - np.asarray(baseline)
+    return {"gain_initial": float(differences.mean()), "ic_gain": _interval(differences)}
+
+
+class Benchmark:
+    """Conserve en mémoire les résultats appariés de G0 pour un seul protocole."""
+
+    def __init__(self, folder, options, pairs, seed, device):
+        self.initial = folder / "gen-000000.pt"
+        self.options = options
+        self.kwargs = dict(options=options, pairs=pairs, seed=seed, device=device)
+        self.baseline = []
+        self.first = None
+
+    def measure(self, candidate):
+        if self.first is None:
+            self.first = evaluate(self.initial, "heuristique", **self.kwargs, pair_means=self.baseline)
+        if candidate == self.initial:
+            current, report = self.baseline, self.first
+        else:
+            current = []
+            report = evaluate(candidate, "heuristique", **self.kwargs, pair_means=current)
+        return {**report, **progress(current, self.baseline), "regles": self.options.to_dict(),
+                "depart": {"ecart": self.first["ecart"], "taux_victoire": self.first["taux_victoire"],
+                           "ic_points": self.first["ic_points"]}}
 
 
 def can_promote(result):

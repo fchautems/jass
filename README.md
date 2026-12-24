@@ -33,7 +33,11 @@ Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisisse
 .\REPRENDRE.bat --continu
 ```
 
-Pour arrêter, faites **Ctrl+C une fois** dans la fenêtre d’entraînement. Attendez **« État complet enregistré »**. Si Windows demande ensuite « Terminer le programme de commandes (O/N) ? », vous pouvez fermer la fenêtre, la sauvegarde est faite.
+Le suivi s’ouvre automatiquement dans le navigateur avec les lanceurs Windows de préentraînement, d’entraînement et de reprise. Pour arrêter, cliquez sur **Sauvegarder et arrêter** puis attendez **Arrêté · modèle sauvegardé**. Fermer l’onglet laisse le calcul en cours. Pour le retrouver, lancez `STATISTIQUES.bat`. Le port habituel est 8001, avec choix d’un port libre si ce dernier est occupé. Le serveur automatique se ferme après deux minutes sans consultation.
+
+La courbe compare les générations au même bot sur les mêmes distributions, avec échange des positions. « En progrès » signifie que l’intervalle à 95 % du gain de points par rapport à G0 est entièrement positif sur au moins 30 paires. Le duel direct indique la génération réellement évaluée et peut donc dater de plusieurs générations. Une donne comprend neuf plis. Les parties peuvent finir à des moments différents sur les tables parallèles.
+
+En secours, faites **Ctrl+C une fois** dans la fenêtre d’entraînement et attendez **État complet enregistré**. Utilisez `--sans-navigateur` pour lancer sans ouvrir le suivi.
 
 Les limites de temps s’appliquent entre les lots. Une évaluation en cours peut prendre un peu plus de temps. Les sauvegardes sont automatiques toutes les 30 secondes entre les lots, aux générations et en fin d’exécution. Le verrou de la série évite deux écritures d’entraînement concurrentes.
 

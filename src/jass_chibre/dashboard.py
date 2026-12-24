@@ -1,150 +1,323 @@
-"""Tableau local sans service externe. Un lecteur peut s'ouvrir pendant l'écriture."""
+"""Suivi local et demande d'arrêt propre sans dépendance à PyTorch."""
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
+import os
+import re
+import subprocess
+import sys
 import threading
+import time
 import webbrowser
 from collections import deque
+from functools import lru_cache
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .options import PROFILES
 
-def recent(folder):
-    path = Path(folder) / "mesures.jsonl"
-    if not path.exists():
-        return []
-    # Limiter la mémoire et garder les événements rares même en cas de long self-play.
-    groups = {"rl": deque(maxlen=900), "imitation": deque(maxlen=120), "selection": deque(maxlen=120),
-              "evaluation": deque(maxlen=300), "repere": deque(maxlen=500),
-              "test": deque(maxlen=5), "corpus": deque(maxlen=2)}
-    with path.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
+LIMITS = {"rl": 400, "imitation": 120, "selection": 250, "evaluation": 300, "repere": 1500,
+          "test": 2, "corpus": 1, "sauvegarde": 1}
+ASSETS = Path(__file__).parent
+
+
+class Journal:
+    """Lire uniquement la suite du fichier. Attendre la fin d'une ligne en cours d'écriture."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.groups = {key: deque(maxlen=n) for key, n in LIMITS.items()}
+        self.offset = 0
+        self.identity = None
+
+    def read(self, path):
+        with self.lock:
             try:
-                obj = json.loads(line)
-                if obj.get("type") in groups:
-                    groups[obj["type"]].append(obj)
-            except (json.JSONDecodeError, AttributeError):
-                continue
-    return [e for values in groups.values() for e in values]
+                stat = path.stat()
+                if (stat.st_dev, stat.st_ino) != self.identity or stat.st_size < self.offset:
+                    self.reset()
+                    self.identity = stat.st_dev, stat.st_ino
+                if stat.st_size > self.offset:
+                    with path.open("rb") as f:
+                        f.seek(self.offset)
+                        for line in f:
+                            if not line.endswith(b"\n"):
+                                break
+                            self.offset += len(line)
+                            try:
+                                record = json.loads(line)
+                                if isinstance(record, dict) and record.get("type") in self.groups:
+                                    self.groups[record["type"]].append(record)
+                            except (ValueError, TypeError):
+                                continue
+            except FileNotFoundError:
+                self.reset()
+            return {key: list(group) for key, group in self.groups.items()}
 
 
-def _plot(title, points, suffix="", scale=1):
-    data = [(x, scale*y) for x, y in points if y is not None]
-    if not data:
-        return f'<section><h2>{title}</h2><p>En attente de mesures.</p></section>'
-    low, high = min(y for _, y in data), max(y for _, y in data)
-    if high == low:
-        high += 0.01
-        low -= 0.01
-    xmin, xmax = min(x for x, _ in data), max(x for x, _ in data)
-    pairs = [(68 + 439*(x-xmin)/max(1, xmax-xmin), 128 - 102*(y-low)/(high-low)) for x, y in data]
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pairs)
-    dots = "".join(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3"><title>{x} · {y:.3f}{suffix}</title></circle>'
-                   for (px, py), (x, y) in zip(pairs, data, strict=True)) if len(data) < 130 else ""
-    zero = ""
-    if low < 0 < high:
-        pos = 128 + 102*low/(high-low)
-        zero = f'<line x1="68" y1="{pos}" x2="508" y2="{pos}" stroke="#c26240" stroke-dasharray="4 3"/>'
-    return f"""<section><h2>{title} <b>{data[-1][1]:.2f}{suffix}</b></h2>
-    <svg viewBox="0 0 530 166" aria-label="{title}" role="img">
-    <path d="M68 26H508M68 77H508M68 128H508" stroke="#d5e0d8" fill="none"/>{zero}
-    <text x="2" y="30">{high:.2f}</text><text x="2" y="130">{low:.2f}</text>
-    <text x="68" y="154">{xmin}</text><text x="508" y="154" text-anchor="end">{xmax}</text>
-    <polyline fill="none" stroke="#127555" stroke-width="2.3" points="{line}"/>{dots}</svg></section>"""
+@lru_cache(maxsize=4)
+def _journal(folder):
+    return Journal()
+
+
+def _active(folder):
+    """Test du verrou système. Un simple fichier .writer peut subsister après un arrêt."""
+    try:
+        with (folder / ".writer").open("rb", buffering=0) as f:
+            if os.name == "nt":
+                try:
+                    f.read(1)
+                except PermissionError:
+                    return True
+            else:
+                import fcntl
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+    except (FileNotFoundError, PermissionError):
+        return False
+    return False
+
+
+def _subset(row, fields):
+    return {k: row[k] for k in fields.split() if k in row}
+
+
+def _protocol(row):
+    profile = row["profil"]
+    options = row.get("regles")
+    if not options and profile in PROFILES:
+        options = PROFILES[profile].to_dict()
+    return profile, row["paires"], row["graine"], row["contre"], json.dumps(options, sort_keys=True)
+
+
+def _curves(records):
+    # Une série = mêmes règles, adversaire, tirages et taille. Les réévaluations remplacent les doublons.
+    groups = {}
+    for row in records:
+        if not all(k in row for k in ("profil", "generation", "contre", "graine", "paires", "ecart", "taux_victoire")):
+            continue
+        key = _protocol(row)
+        group = groups.setdefault(key, {})
+        group[row["generation"]] = _subset(
+            row, "generation donnes ecart taux_victoire gain_initial ic_gain ic_points victoires rencontres")
+        if row.get("depart"):
+            group.setdefault(0, {"generation": 0, "donnes": 0, "gain_initial": 0, **row["depart"]})
+        groups[key] = groups.pop(key)
+    result = {}
+    for (profile, pairs, seed, rival, _), points in groups.items():
+        if profile not in result or max(points) >= result[profile]["points"][-1]["generation"]:
+            result[profile] = {"paires": pairs, "graine": seed, "contre": rival,
+                               "points": [points[k] for k in sorted(points)]}
+    return result
+
+
+def _matches(records):
+    result = []
+    for raw in reversed(records):
+        row = _subset(raw, "utc profil modele contre paires rencontres victoires nuls taux_victoire "
+                           "ecart ic_points elo_relatif unite generation donnes etape graine")
+        match = re.fullmatch(r"gen-(\d+)\.pt", row.get("modele", ""))
+        if match:
+            row["generation"] = int(match[1])
+        result.append(row)
+    return result
+
+
+def _session(folder):
+    try:
+        status = json.loads((folder / ".suivi.json").read_text(encoding="utf-8"))
+        if re.fullmatch("[a-f0-9]{32}", status["session"]):
+            return status
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def stop_request(handler, folder):
+    host = handler.headers.get("Host", "")
+    port = handler.server.server_port
+    if (handler.path != "/stats/arreter" or host not in (f"127.0.0.1:{port}", f"localhost:{port}")
+            or handler.headers.get("Origin") != "http://" + host):
+        return handler.send_error(403)
+    folder = Path(folder)
+    session = _session(folder)
+    token = session.get("session")
+    if (not token or token != handler.headers.get("X-Jass-Session") or session["etat"] != "actif"
+            or not _active(folder)):
+        return handler.send_error(409)
+    try:
+        (folder / (".arret-" + token)).touch(exist_ok=False)
+    except FileExistsError:
+        pass
+    except OSError:
+        return handler.send_error(500)
+    handler.send_response(202)
+    handler.end_headers()
+
+
+def _task(session, last):
+    if not session:
+        return None
+    unit = session["unite"]
+    if unit == "continuous":
+        gap = session["intervalle"]
+        if gap < 1:
+            return None
+        left = (session["prochaine"] - last.get("donnes", 0)) % gap
+        return dict(label="Prochaine génération · donnes", max=gap, value=gap-(left or gap))
+    field, label = {"epoch": ("epoque", "Époques"), "time": ("", "Secondes"),
+                    "deals": ("donnes", "Donnes de cette session"), "games": ("parties", "Parties de cette session")}[unit]
+    value = last.get(field, 0) - session["initial"] if field else time.time()-session["debut"]
+    return dict(label=label, max=session["limite"], value=max(0, min(value, session["limite"])))
+
+
+def snapshot(folder):
+    folder = Path(folder).resolve()
+    records = _journal(folder).read(folder / "mesures.jsonl")
+    rl = records["rl"]
+    imitation = records["imitation"]
+    last = (rl or imitation or records["corpus"] or [{}])[-1]
+    try:
+        saved = (folder / "last.pt").stat().st_mtime
+    except FileNotFoundError:
+        saved = None
+    generation = max(last.get("generation", 0), (records["selection"] or [{}])[-1].get("generation", 0))
+    save = (records["sauvegarde"] or [{}])[-1]
+    if save.get("etape", -1) >= last.get("etape", 0):
+        generation = max(generation, save.get("generation", 0))
+    active = _active(folder)
+    session = _session(folder)
+    token = session.get("session") if active and session.get("etat") == "actif" else None
+    return {
+        "name": folder.name, "running": active, "saved": saved, "session": token,
+        "stopping": bool(token and (folder / (".arret-" + token)).exists()),
+        "status": session.get("etat"), "task": _task(session, last) if token else None,
+        "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s"),
+        "generation": generation, "best": (records["selection"] or [{}])[-1].get("meilleur", 0),
+        "curves": _curves(records["repere"]), "results": _matches(records["evaluation"]),
+        "gates": [_subset(row, "generation donnes meilleur promotion ecart profil") for row in records["selection"]],
+        "training": [_subset(row, "donnes donnes_s entropie valeur") for row in rl],
+        "imitation": [_subset(row, "epoque validation exemples") for row in imitation],
+        "sources": (records["corpus"] or [{}])[-1].get("sources", {}),
+        "test": (records["test"] or [{}])[-1].get("resultats", {}),
+    }
+
+
+def live_json(folder):
+    return json.dumps(snapshot(folder), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def page(folder: Path):
-    records = recent(folder)
-    training = [r for r in records if r["type"] == "rl"]
-    supervised = [r for r in records if r["type"] == "imitation"]
-    gates = [r for r in records if r["type"] == "selection"]
-    arena = [r for r in records if r["type"] == "evaluation"]
-    # Ne jamais relier deux variantes ou deux séries de graines/tailles différentes.
-    references = [r for r in records if r["type"] == "repere"]
-    romand = [r for r in references if r["profil"] == "romand"]
-    comparable = romand or references
-    if comparable:
-        last_ref = comparable[-1]
-        comparable = [r for r in comparable if all(r[k] == last_ref[k] for k in
-                      ("profil", "paires", "graine", "contre"))]
-        by_gen = {r["generation"]: r for r in comparable}
-        comparable = [by_gen[k] for k in sorted(by_gen)]
-    last = (training or supervised or [{}])[-1]
-    plots = [
-        _plot("Points face au bot fixe · génération", [(r["generation"], r["ecart"]) for r in comparable], " pts"),
-        _plot("Victoires face au bot fixe · génération",
-              [(r["generation"], r["taux_victoire"]) for r in comparable], " %", 100),
-        _plot("Imitation des cartes · époque",
-              [(r["epoque"], r["validation"]["carte"]["precision"]) for r in supervised], " %", 100),
-        _plot("Imitation de l’atout · époque",
-              [(r["epoque"], r["validation"]["atout"]["precision"]) for r in supervised], " %", 100),
-        _plot("Débit · donnes jouées", [(r["donnes"], r["donnes_s"]) for r in training], " / s"),
-        _plot("Entropie · donnes jouées", [(r["donnes"], r["entropie"]) for r in training]),
-        _plot("Perte de valeur · donnes jouées", [(r["donnes"], r["valeur"]) for r in training]),
-        _plot("Écart au champion · génération", [(r["generation"], r["ecart"]) for r in gates], " pts")
-    ]
-    rows = []
-    for r in reversed(arena):
-        ci = r["ic_points"]
-        interval = f"[{ci[0]:+.1f}, {ci[1]:+.1f}]" if ci else "—"
-        cells = (r["utc"][:16].replace("T", " "), r["profil"], r["modele"], r["contre"],
-                 f"{r['paires']} × 2 {r['unite']}s", f"{r['taux_victoire']:.1%}", f"{r['ecart']:+.1f}",
-                 interval, f"{r['elo_relatif']:+.1f}")
-        rows.append("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in cells) + "</tr>")
-    if not rows:
-        rows.append('<tr><td colspan="9">Lancez EVALUER.bat pour comparer les joueurs.</td></tr>')
-    sources = next((e["sources"] for e in reversed(records) if e["type"] == "corpus"), {})
-    source = escape(", ".join(f"{k} ({v})" for k, v in sources.items()) or "aucun relevé")
-    name = escape(Path(folder).name)
-    gen = gates[-1]["meilleur"] if gates else "initial"
-    detail = (f"Repère fixe · {escape(comparable[-1]['profil'])} · {comparable[-1]['paires']} paires par génération "
-              "contre le bot heuristique." if comparable else "Lancez EVALUER.bat --serie pour établir le repère fixe.")
-    tests = [r for r in records if r["type"] == "test"]
-    test_text = ""
-    if tests:
-        report = tests[-1]["resultats"]
-        test_text = " · ".join(f"{k} {r['precision']:.1%} sur {r['n']} décisions" for k, r in report.items() if r["n"])
-    return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20">
-    <title>Jass · Suivi</title><link rel="icon" href="data:,"><style>
-    body{{font:15px/1.45 "Segoe UI",sans-serif;max-width:1260px;margin:25px auto;padding:0 20px;background:#f4f3ed;color:#123830}}
-    h1,h2{{margin:0;font-family:Georgia,serif}}h1{{font-size:34px}}h2{{font-size:18px}}p{{color:#536660}}
-    main{{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}}
-    section{{background:#fffefa;padding:16px;border:1px solid #dee1d7;border-radius:16px;overflow:auto}}
-    svg{{width:100%;max-height:175px;fill:#156448;font-size:13px}}b{{color:#127555;float:right;font-family:"Segoe UI",sans-serif}}
-    table{{font-size:14px;width:100%;text-align:left;white-space:nowrap;border-collapse:collapse}}
-    th,td{{padding:9px;border-bottom:1px solid #dae1d8}}th{{background:#edf1e9}}
-    .bar{{display:flex;gap:24px;flex-wrap:wrap;background:#104d3b;color:white;padding:19px;font-size:17px}}
-    @media(max-width:750px){{main{{grid-template-columns:1fr}}}} </style></head><body>
-    <h1>Suivi de l’IA · {name}</h1><p>Actualisation toutes les 20 secondes. Démonstrations utilisées — {source}.</p>
-    <section class="bar"><span>{last.get('donnes',0)} donnes en RL</span><span>{last.get('parties',0)} parties terminées</span>
-    <span>{last.get('etape',0)} mises à jour</span><span>Référence · {gen}</span>
-    <span>{str(last.get('device','')).upper()}</span></section>
-    <p>{detail}</p><main>{''.join(plots)}</main><section><h2>Comparaisons sur distributions identiques</h2>
-    <p>Les courbes d’entraînement ne prouvent pas un gain de niveau. Si l’intervalle de l’écart contient zéro,
-    le résultat reste incertain. L’Elo est relatif au rival de la ligne.</p>
-    <table><thead><tr><th>UTC</th><th>Profil</th><th>Modèle</th><th>Rival</th><th>Volume</th><th>Gagnées</th>
-    <th>Écart</th><th>IC 95 % · pts</th><th>Δ Elo</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
-    <p>Dernier test d’imitation — {escape(test_text or 'non mesuré')}</p></section></body></html>"""
+    state = snapshot(folder)
+    data = json.dumps(state, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
+    last = state["last"]
+    summary = f"{last.get('donnes', 0)} donnes · {last.get('donnes_s', 0):.2f} donnes/s"
+    html = (ASSETS / "dashboard.html").read_text(encoding="utf-8")
+    return (html.replace("/*STYLE*/", (ASSETS / "dashboard.css").read_text(encoding="utf-8"))
+            .replace("/*SCRIPT*/", (ASSETS / "dashboard.js").read_text(encoding="utf-8"))
+            .replace("<!--SOMMAIRE-->", escape(summary)).replace("/*DONNEES*/", data))
 
 
-def serve(folder, port=8001, browser=True):
+def follow(folder):
+    """Le serveur Windows a son propre cycle de vie, même après une reprise très courte."""
+    cmd = [sys.executable, str(ASSETS.parents[1] / "jass.py"), "statistiques",
+           "--run", str(folder.resolve()), "--automatique"]
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        print("Ouvrez STATISTIQUES.bat pour consulter la progression.", flush=True)
+
+
+def _already_open(port, identity):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        connection.request("GET", "/identite")
+        response = connection.getresponse()
+        if response.status == 200:
+            info = json.loads(response.read(512))
+            if info.get("serie") == identity:
+                return info
+    except (OSError, http.client.HTTPException, ValueError, AttributeError):
+        pass
+    finally:
+        connection.close()
+    return None
+
+
+class LocalServer(ThreadingHTTPServer):
+    # Sous Windows, SO_REUSEADDR peut donner la même adresse à deux serveurs actifs.
+    allow_reuse_address = os.name != "nt"
+
+
+def serve(folder, port=8001, browser=True, automatic=False):
+    identity = hashlib.sha256(str(Path(folder).resolve()).encode()).hexdigest()
+    last_view = 0
+
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            stop_request(self, folder)
+
         def do_GET(self):  # noqa: N802
-            data = page(folder).encode()
+            nonlocal last_view
+            route = self.path.split("?")[0]
+            content = "application/json"
+            if route in ("/", "/stats"):
+                data = page(folder).encode()
+                content = "text/html"
+            elif route == "/stats/live":
+                data = live_json(folder).encode()
+            elif route == "/identite":
+                info = {"serie": identity, "visible": time.monotonic() - last_view < 10}
+                data = json.dumps(info).encode()
+            else:
+                return self.send_error(404)
+            if route != "/identite":
+                last_view = time.monotonic()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
 
         def log_message(self, *args):
             pass
 
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        server = LocalServer(("127.0.0.1", port), Handler)
+    except OSError:
+        existing = _already_open(port, identity)
+        if existing:
+            url = f"http://127.0.0.1:{port}/"
+            print("Suivi local déjà ouvert", url, flush=True)
+            if browser and (not automatic or not existing["visible"]):
+                webbrowser.open(url)
+            return
+        if port != 8001:
+            raise
+        server = LocalServer(("127.0.0.1", 0), Handler)
+    with server:
+        url = f"http://127.0.0.1:{server.server_port}/"
         print("Suivi local", url, flush=True)
         if browser:
-            threading.Timer(0.4, webbrowser.open, args=(url,)).start()
-        server.serve_forever()
+            threading.Timer(0.3, webbrowser.open, args=(url,)).start()
+        if automatic:
+            start = time.monotonic()
+            server.timeout = 2
+            while time.monotonic() - max(start, last_view) < 120:
+                server.handle_request()
+        else:
+            server.serve_forever()

@@ -21,6 +21,7 @@ echo Lancer INSTALLER.bat avant cet outil.
 exit /b 1
 :pret
 if "%~1"=="runpod" goto nuage
+if not defined JASS_SANS_PAUSE if not defined JASS_SUIVI set "JASS_SUIVI=1"
 ".venv\Scripts\python.exe" jass.py %*
 exit /b %errorlevel%
 :nuage

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import secrets
 import signal
 import threading
 import time
@@ -54,6 +55,19 @@ class Stop:
         self.deadline = time.monotonic() + seconds if seconds else float("inf")
         self.requested = False
         self.handlers = {}
+        self.status = None
+        self.next_poll = 0
+
+    def watch(self, run, unit, start, maximum, *, interval=0, upcoming=0):
+        """Un identifiant neuf empêche un ancien onglet d'arrêter une nouvelle reprise."""
+        from .dataset import write_json
+        token = secrets.token_hex(16)
+        self.run = run
+        self.path = run.folder / ".suivi.json"
+        self.marker = run.folder / (".arret-" + token)
+        self.status = dict(session=token, etat="actif", debut=time.time(), unite=unit,
+                           initial=start, limite=maximum, intervalle=interval, prochaine=upcoming)
+        write_json(self.path, self.status)
 
     def __enter__(self):
         if threading.current_thread() is threading.main_thread():
@@ -64,12 +78,23 @@ class Stop:
     def _request(self, *_):
         self.requested = True
 
-    def __exit__(self, *_):
+    def __exit__(self, exc_type, exc_value, traceback):
         for sig, handler in self.handlers.items():
             signal.signal(sig, handler)
+        if self.status:
+            from .dataset import write_json
+            meta = self.run.meta
+            self.status.update(etat="erreur" if exc_type is not None else "sauve", fin=time.time(),
+                               etape=meta["step"], donnes=meta["deals"], generation=meta["generation"])
+            write_json(self.path, self.status)
+            self.marker.unlink(missing_ok=True)
 
     def __bool__(self):
-        return self.requested or time.monotonic() >= self.deadline
+        now = time.monotonic()
+        if self.status and not self.requested and now >= self.next_poll:
+            self.next_poll = now + 0.15
+            self.requested = self.marker.exists()
+        return self.requested or now >= self.deadline
 
 
 class Run:
@@ -85,6 +110,7 @@ class Run:
         self.meta = {"phase": "initial", "seed": seed, "step": 0, "deals": 0, "examples": 0,
                      "generation": 0, "epoch": 0, "shard": 0, "pos": 0, "lanes": {}, "seconds": 0.0}
         self.optim = None
+        self.visual = False
         if state:
             self.model.load_state_dict(state["model"])
             self.meta = state["training"]
@@ -110,6 +136,7 @@ class Run:
                    "rng": self.rng.getstate(), "torch_rng": torch.get_rng_state(),
                    "cuda_rng": torch.cuda.get_rng_state() if self.device.type == "cuda" else None}
         save_atomic(self.path, payload)
+        self.event("sauvegarde", meilleur=self.meta.get("best", 0), secondes=self.meta["seconds"])
         self.last_save = time.monotonic()
 
     def maybe_save(self, interval):
@@ -117,9 +144,18 @@ class Run:
             self.save()
 
     def event(self, kind, **fields):
-        return log_event(self.folder, {"type": kind, "etape": self.meta["step"], "donnes": self.meta["deals"],
-                                       "exemples": self.meta["examples"], "generation": self.meta["generation"],
-                                       "device": self.device.type, **fields})
+        line = log_event(self.folder, {"type": kind, "etape": self.meta["step"], "donnes": self.meta["deals"],
+                                      "exemples": self.meta["examples"], "generation": self.meta["generation"],
+                                      "device": self.device.type, **fields})
+        if self.visual:
+            if kind == "rl":
+                return (f"{self.meta['deals']:,} donnes  |  {fields['parties']:,} parties  |  "
+                        f"{fields['donnes_s']:.0f} donnes/s").replace(",", " ")
+            if kind == "selection":
+                return f"Génération {self.meta['generation']}  |  Champion actuel G{fields['meilleur']}"
+            if kind == "imitation":
+                return f"Imitation  |  Époque {fields['epoque']}  |  {self.meta['examples']} exemples vus"
+        return line
 
     def step(self, loss):
         self.optim.zero_grad(set_to_none=True)

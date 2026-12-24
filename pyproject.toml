@@ -25,4 +25,4 @@ pythonpath = ["src", "."]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-jass_chibre = ["*.css"]
+jass_chibre = ["*.css", "dashboard.html", "dashboard.js"]

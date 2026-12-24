@@ -14,7 +14,7 @@ from torch.nn import functional as F
 
 from .actions import BID
 from .arena import LEARNER, rollout
-from .evaluation import can_promote, evaluate
+from .evaluation import Benchmark, can_promote, evaluate
 from .network import JassNet, load_model, tensors
 from .options import GameOptions
 
@@ -105,7 +105,7 @@ def update(run, arrays, epochs, minibatch):
 BENCHMARK_SEED = 60248931
 
 
-def _new_generation(run, profiles, pairs, stop):
+def _new_generation(run, profiles, pairs, stop, benchmark):
     m = run.meta
     m["generation"] += 1
     generation = m["generation"]
@@ -127,7 +127,7 @@ def _new_generation(run, profiles, pairs, stop):
         print(run.event("selection", profil=key, promotion=promoted, meilleur=m["best"], **report), flush=True)
         run.save()
         if not stop:
-            fixed = evaluate(run.model, "heuristique", profiles[key], pairs, seed=BENCHMARK_SEED, device=run.device)
+            fixed = benchmark.measure(run.model)
             run.event("repere", profil=key, contre="heuristique", modele=name, **fixed)
 
 
@@ -185,6 +185,7 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
     pool_context = (ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
                                         initializer=_cpu_init) if workers > 1 else nullcontext())
     opponent, old = None, None
+    benchmark = Benchmark(run.folder, next(iter(profiles.values())), cfg["gate"], BENCHMARK_SEED, run.device)
     with pool_context as pool:
         while m["deals"] < limit and m["games"] < target and not stop:
             start = time.monotonic()
@@ -210,7 +211,7 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
                                                      else job["policies"][1] for job in jobs)))
             print(run.event("rl", **metrics), flush=True)
             if m["deals"] >= m["next_generation"]:
-                _new_generation(run, profiles, cfg["gate"], stop)
+                _new_generation(run, profiles, cfg["gate"], stop, benchmark)
             run.maybe_save(save_every)
     run.save()
     return m

@@ -56,6 +56,12 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - `REPRENDRE_EN_CONTINU.bat` transmet `--continu` à `REPRENDRE.bat`. Le lanceur court ajoute toujours 2 048 donnes en RL. Une reprise ne lance jamais deux entraînements simultanés sur la même série.
 - Essai Windows sur une copie CPU indépendante de 36 donnes. Après 2 112 donnes supplémentaires, envoi de Ctrl+C dans la console isolée. Fin du lot, message de sauvegarde et relecture de `last.pt` à 2 244 donnes, étape 76. Reprise par le lanceur court pour une donne, 2 245 donnes à l’étape 77.
 
+## Suivi et arrêt graphique
+
+- Les lanceurs d’apprentissage ouvrent le tableau local actualisé toutes les 1,5 seconde. Indicateurs de session, progression contre un bot fixe, gain apparié sur G0, duel direct, évaluations et détails. Le bouton d’arrêt est lié à la session en cours, sur la boucle locale. Confirmation après écriture, puis reprise normale. Sous Windows, l’écoute exclusive évite d’afficher l’ancien serveur sur le même port.
+- 75 tests passés. Dans Chrome sur copie CPU, ouverture automatique depuis le lanceur continu avec capture de son URL, arrêt au bouton à 256 donnes et reprise à 257. Autre test du bouton sur serveur séparé à 236 puis 237 donnes. La série personnelle reste indépendante des essais.
+- Après entraînement local par le propriétaire, duel romand sans recherche, 300 paires de parties à 1 000, graine 71623008. G85 remporte 491/600 parties face à G0, puis 395/600 face à G27. Écart moyen contre G27 de +95,71 points, intervalle à 95 % [+84,99, +106,42]. Ce résultat porte sur ces versions précises. Les [mesures initiales](RESULTATS.md) décrivent le point de départ.
+
 ## Pour continuer
 
 1. Le [guide](README.md) et les [mesures](RESULTATS.md) décrivent les lanceurs et les expériences. Sur le PC d’origine, utiliser directement `JOUER.bat` ou `REPRENDRE.bat`. Après une récupération Git seule, installer et reconstituer une série ou restaurer une sauvegarde personnelle. Les poids et corpus ne font pas partie du dépôt.
