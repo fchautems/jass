@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import signal
@@ -96,7 +97,7 @@ class Run:
         self.started = time.monotonic()
 
     def new_optimizer(self, lr):
-        if lr <= 0:
+        if not math.isfinite(lr) or lr <= 0:
             raise ValueError("Taux d’apprentissage positif requis")
         self.optim = torch.optim.AdamW(self.model.parameters(), lr=lr, eps=1e-5, weight_decay=1e-4,
                                        foreach=False)
@@ -129,4 +130,5 @@ class Run:
 
     def export(self, name):
         save_atomic(self.folder / name, {**weights(self.model), "step": self.meta["step"],
+                                          "dataset": self.meta.get("dataset"),
                                           "deals": self.meta["deals"], "generation": self.meta["generation"]})

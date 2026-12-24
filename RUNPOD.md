@@ -4,7 +4,7 @@
 
 ## 1. Avant de louer
 
-1. Terminer le lot en cours avec Ctrl+C. Vérifier la présence de `runs/principal/last.pt`. Lors d’une imitation interrompue le corpus actif exact est aussi nécessaire.
+1. Terminer le lot en cours avec Ctrl+C. Vérifier la présence de `last.pt` dans la série active (`runs/principal` par défaut, puis le dossier désigné dans `runs/actif.json` le cas échéant). Lors d’une imitation interrompue le corpus actif exact est aussi nécessaire.
 2. Vérifier le coût, le stockage et la durée maximale dans la console. Prévoir une limite d’arrêt chez le fournisseur, indépendante du script. Le temps de création, d’attente et d’envoi consomme déjà du budget.
 3. Simuler l’enveloppe locale. Les valeurs sont des **exemples**, sans valeur de tarif. Remplacer le prix horaire en USD et le budget réellement restant.
 

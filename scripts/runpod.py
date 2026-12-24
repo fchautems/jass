@@ -123,11 +123,12 @@ def pack(a):
 
 
 def main(argv=None):
+    from jass_chibre.series import active
     os.chdir(ROOT)
     p = argparse.ArgumentParser(description="Transfert vers un pod existant. Aucune création ni mise en marche.")
     p.add_argument("commande", choices=["plan", "paquet", "deployer", "lancer", "recuperer", "restaurer", "etat"],
                    nargs="?", default="plan")
-    p.add_argument("--run", default=Path("runs/principal"), type=Path)
+    p.add_argument("--run", default=active(), type=Path)
     p.add_argument("--dest", type=Path)
     p.add_argument("--archive", type=Path)
     p.add_argument("--session", default="essai")

@@ -9,8 +9,7 @@ from pathlib import Path
 
 from .bots import BOT_NAMES
 from .options import PROFILES, profile
-
-ROOT = Path("runs/principal")
+from .series import activate, active, next_folder
 
 
 def parser():
@@ -39,7 +38,7 @@ def parser():
         c = commands.add_parser(name, help=helptext)
         c.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
         c.add_argument("--threads", type=int, default=2, help="Fils de calcul PyTorch")
-        c.add_argument("--run", type=Path, default=ROOT)
+        c.add_argument("--run", type=Path, help="Dossier de la série (par défaut la série active)")
         c.add_argument("--seed", type=int, default=1234567 if name == "evaluer" else 42)
         if name == "diagnostic":
             continue
@@ -58,6 +57,8 @@ def parser():
         c.add_argument("--secondes", type=float, help="Arrêt propre à la fin du lot")
         c.add_argument("--sauvegarde", type=float, default=30, help="Intervalle en secondes")
         c.add_argument("--lr", type=float, help="Taux initial de la phase")
+        if name != "reprendre":
+            c.add_argument("--depuis", type=Path, help="Importer les poids pour une nouvelle série")
         if name == "preentrainer":
             c.add_argument("--epoques", type=int, default=4)
             c.add_argument("--lot", type=int, default=256)
@@ -65,19 +66,19 @@ def parser():
             c.add_argument("--donnes", type=int, help="Donnes supplémentaires")
             c.add_argument("--parties", type=int, help="Parties supplémentaires terminées")
             c.add_argument("--continu", action="store_true", help="Jusqu’à Ctrl+C")
-            c.add_argument("--workers", type=int, default=1, help="Processus de simulation")
+            c.add_argument("--workers", type=int, help="Processus de simulation")
             c.add_argument("--tables", type=int, help="Tables par collecte")
-            c.add_argument("--lot", type=int, default=1024)
-            c.add_argument("--passes", type=int, default=3)
-            c.add_argument("--palier", type=int, default=2048)
-            c.add_argument("--generation", type=int, default=2048)
-            c.add_argument("--selection", type=int, default=64, help="Paires pour promouvoir une génération")
-            c.add_argument("--profils", default="tous")
+            c.add_argument("--lot", type=int)
+            c.add_argument("--passes", type=int)
+            c.add_argument("--palier", type=int)
+            c.add_argument("--generation", type=int)
+            c.add_argument("--selection", type=int, help="Paires pour promouvoir une génération")
+            c.add_argument("--profils")
     for name in ("jouer", "statistiques"):
         c = commands.add_parser(name, help="Ouvrir la table" if name == "jouer" else "Voir les mesures locales")
         c.add_argument("--port", type=int, default=8000 if name == "jouer" else 8001)
         c.add_argument("--sans-navigateur", action="store_true")
-        c.add_argument("--run", type=Path, default=ROOT)
+        c.add_argument("--run", type=Path)
     return p
 
 
@@ -104,37 +105,80 @@ def _prepare(a):
     print(json.dumps({k: manifest[k] for k in ("sources", "decisions", "controle")}, ensure_ascii=False, indent=2))
 
 
-def _train(a):
+def _train(a, automatic):
     from .checkpoints import Run, Stop, writer
     from .imitation import pretrain
     from .learning import learn
+    from .network import read_state
     if a.sauvegarde < 0 or not math.isfinite(a.sauvegarde):
         raise ValueError("Intervalle invalide")
     if a.secondes is not None and not math.isfinite(a.secondes):
         raise ValueError("Durée invalide")
     if a.command == "reprendre" and not (a.run / "last.pt").is_file():
         raise ValueError("Aucune sauvegarde. Lancer d’abord PREENTRAINER ou ENTRAINER.")
+    origin = getattr(a, "depuis", None)
+    fork = False
+    if a.command == "preentrainer" and automatic and (a.run / "last.pt").exists():
+        from .dataset import current_dataset
+        previous = read_state(a.run / "last.pt")["training"]
+        if not (a.donnees / "actif.json").exists():
+            raise ValueError("Lancer PREPARER_DONNEES pour constituer le corpus.")
+        if previous["phase"] == "rl" or previous.get("dataset") != current_dataset(a.donnees)[1]["id"]:
+            origin = origin or a.run / "last.pt"
+    if origin:
+        if automatic:
+            a.run = next_folder()
+            fork = True
+        if (a.run / "last.pt").exists():
+            raise ValueError("Pour importer des poids, choisir un dossier --run neuf")
+        print("Nouvelle série à partir de", origin, "sans modifier la précédente.")
+    base = read_state(origin) if origin else None
     with writer(a.run), Stop(a.secondes) as stop:
-        run = Run(a.run, device=a.device, seed=a.seed, threads=a.threads)
+        run = Run(a.run, device=a.device, seed=a.seed, threads=a.threads, hidden=base["hidden"] if base else 96)
+        if base:
+            run.model.load_state_dict(base["model"])
+            run.meta["origine"] = origin.name
         print("Entraînement sur", run.device, "dans", a.run.resolve(), flush=True)
         if a.command == "preentrainer" or (a.command == "reprendre" and run.meta["phase"] == "imitation"):
             if not (a.donnees / "actif.json").exists():
                 raise ValueError("Corpus absent. Lancer PREPARER_DONNEES.")
-            pretrain(run, a.donnees, stop, epochs=getattr(a, "epoques", 4), batch=a.lot,
-                     lr=a.lr if a.lr is not None else 0.002, save_every=a.sauvegarde, resume=a.command == "reprendre")
+            pretrain(run, a.donnees, stop, epochs=getattr(a, "epoques", 4), batch=256 if a.lot is None else a.lot,
+                     lr=a.lr if a.lr is not None else (0.0003 if base else 0.002),
+                     save_every=a.sauvegarde, resume=a.command == "reprendre")
         else:
             if a.continu and any(v is not None for v in (a.secondes, a.donnes, a.parties)):
                 raise ValueError("Choisir un entraînement continu ou une limite")
             count = a.donnes
             if count is None and a.parties is None and a.secondes is None and not a.continu:
                 count = 2048
+            cfg = run.meta.get("config", {})
+            overrides = {"parallel": a.tables, "minibatch": a.lot, "epochs": a.passes,
+                         "stage": a.palier, "gate": a.selection, "workers": a.workers}
             if run.meta["phase"] == "rl":
-                cfg = run.meta["config"]
+                if a.profils and {k: v.to_dict() for k, v in profiles(a.profils).items()} != cfg["profiles"]:
+                    raise ValueError("Pour changer les profils, créer une série avec --depuis et un --run neuf.")
+                if a.generation is not None and a.generation != cfg["generation"]:
+                    cfg["generation"] = a.generation
+                    run.meta["next_generation"] = run.meta["deals"] + a.generation
+                if a.lr is not None:
+                    if not math.isfinite(a.lr) or a.lr <= 0:
+                        raise ValueError("Taux invalide")
+                    for group in run.optim.param_groups:
+                        group["lr"] = a.lr
+                cfg.update({k: v for k, v in overrides.items() if v is not None})
                 print("Reprise des profils", ", ".join(cfg["profiles"]), f"sur {cfg['parallel']} tables", flush=True)
-            tables = a.tables if a.tables is not None else (192 if run.device.type == "cuda" else 96)
-            learn(run, stop, profiles=profiles(a.profils), deals=count, games=a.parties, workers=a.workers,
-                  parallel=tables, minibatch=a.lot, epochs=a.passes, lr=a.lr if a.lr is not None else 0.0003,
-                  stage=a.palier, generation=a.generation, gate=a.selection, save_every=a.sauvegarde)
+            else:
+                cfg = {"parallel": 192 if run.device.type == "cuda" else 96, "minibatch": 1024,
+                       "epochs": 3, "stage": 2048, "gate": 64, "workers": 1,
+                       "generation": 2048 if a.generation is None else a.generation}
+                cfg.update({k: v for k, v in overrides.items() if v is not None})
+            learn(run, stop, profiles=profiles(a.profils or "tous"), deals=count, games=a.parties,
+                  workers=cfg.get("workers", 1), parallel=cfg["parallel"], minibatch=cfg["minibatch"],
+                  epochs=cfg["epochs"], lr=a.lr if a.lr is not None else 0.0003, stage=cfg["stage"],
+                  generation=cfg["generation"], gate=cfg["gate"], save_every=a.sauvegarde)
+        if fork:
+            activate(a.run)
+            print("Les prochains double-clics utiliseront cette série.")
         print(f"État complet enregistré à l’étape {run.meta['step']} dans {run.path.resolve()}")
 
 
@@ -181,7 +225,7 @@ def _evaluate(a):
             raise ValueError("Un réseau est requis pour tester l’imitation")
         data = current_dataset(a.donnees)
         state = read_state(item)
-        if state.get("training", {}).get("dataset", data[1]["id"]) != data[1]["id"]:
+        if state.get("training", {}).get("dataset", state.get("dataset")) != data[1]["id"]:
             raise ValueError("Le corpus de test ne correspond pas à l’entraînement")
         report = accuracy(candidate, data, "test", device)
         print(log_event(a.run, dict(type="test", modele=name, resultats=report, corpus=data[1]["id"])))
@@ -211,6 +255,9 @@ def _evaluate(a):
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
+        automatic = getattr(a, "run", None) is None
+        if hasattr(a, "run") and automatic:
+            a.run = active()
         if a.command == "jouer":
             from .webapp import run
             run(port=a.port, browser=not a.sans_navigateur, folder=a.run)
@@ -233,7 +280,7 @@ def main(argv=None):
             if device.type == "cuda":
                 print(torch.cuda.get_device_name(), "CUDA", torch.version.cuda, "calcul et gradient validés")
         else:
-            _train(a)
+            _train(a, automatic)
     except (OSError, ValueError, RuntimeError, ImportError, TypeError, KeyError) as exc:
         print(f"Erreur — {exc}", file=sys.stderr)
         return 1

@@ -131,13 +131,13 @@ def _new_generation(run, profiles, pairs, stop):
             run.event("repere", profil=key, contre="heuristique", modele=name, **fixed)
 
 
-def _make_jobs(run, profiles, count, lane_count, old):
+def _make_jobs(run, profiles, count, lane_count, old, fixed_lanes=False):
     m = run.meta
     jobs, keys = [], []
     unlocked = min(len(profiles), 1 + m["deals"] // m["config"]["stage"])
     available = list(profiles)[:unlocked]
     for i in range(count):
-        lane = (m["deals"] + i) % lane_count
+        lane = i if fixed_lanes else (m["deals"] + i) % lane_count
         profile = available[0] if len(available) == 1 or run.rng.random() < 0.5 else run.rng.choice(available[1:])
         key = f"{profile}/{lane}"
         score, starter = m["lanes"].get(key, ((0, 0), None))
@@ -173,7 +173,7 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
         m.update(phase="rl", next_generation=generation, pool=["gen-000000.pt"], best=0, games=0,
                  config={"profiles": {k: v.to_dict() for k, v in profiles.items()}, "parallel": parallel,
                          "minibatch": minibatch, "epochs": epochs, "stage": stage, "generation": generation,
-                         "gate": gate})
+                         "gate": gate, "workers": workers})
         run.export("gen-000000.pt")
         run.export("best.pt")
         run.save()
@@ -193,7 +193,7 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
             if current_old != old:
                 opponent = load_model(run.folder / current_old, "cpu" if pool else run.device)
                 old = current_old
-            jobs, keys = _make_jobs(run, profiles, count, parallel, old)
+            jobs, keys = _make_jobs(run, profiles, count, parallel, old, fixed_lanes=games is not None)
             arrays, states = collect(run, jobs, opponent, pool, workers)
             collection = time.monotonic() - start
             if not arrays:

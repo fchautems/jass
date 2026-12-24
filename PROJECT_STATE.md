@@ -7,7 +7,7 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - Moteur Python, bots, serveur web et deux lanceurs préservés. Aucun état de projet antérieur. Les 22 tests passent sur la base. Deux assertions valident à tort le cumul de sous-suites.
 - Décisions du dépôt à conserver dans le profil romand (commits `4368563`, `c004bd3`, `6eb8a9b`, `3a432d1`) — sens antihoraire, points de plis séparés, coupe même si on a la couleur, match et sortie en fin de donne.
 - Windows, Python 3.12.10, GTX 1070 Ti 8 Go, pilote 560.94. Le Python global a PyTorch CPU. Environnement de travail isolé sous `.venv`. Le lanceur `py` ne trouve pas Python sur cette machine.
-- Vérification des miroirs HSLU et des projets de référence en cours. Aucune autorisation explicite repérée pour entraîner sur les archives Swisslos. Ni données ni poids ni secrets dans Git. Aucune prise de contact ni dépense.
+- Miroirs HSLU et projets de référence examinés, détails dans [DONNEES.md](DONNEES.md). Aucune autorisation explicite repérée pour entraîner sur les archives Swisslos. Ni données ni poids ni secrets dans Git. Aucune prise de contact ni dépense.
 
 ## Moteur validé
 
@@ -19,7 +19,7 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 
 - [DONNEES.md](DONNEES.md) décrit l’audit des références, les réserves d’utilisation et le format. Aucune archive humaine enregistrée ni exploitée en apprentissage. Import et contrôle d’intégrité testés sur fixtures synthétiques aux formats JSON gzip, CSV et statistiques, accès réseau simulé pour le test de récupération.
 - PyTorch 2.7.1+cu118 sur F: reconnaît la GTX 1070 Ti et passe un calcul avant et arrière, ainsi qu’une première inférence du réseau de 79 023 paramètres. 50 tests passés, dont interchangeabilité des mains cachées, permutation des couleurs, masquage et rechargement.
-- Démonstrations heuristiques, données autorisées et journal des coups locaux partagent la même chaîne. Pour cette étape intermédiaire, les modules sont appelables par Python et les commandes de la documentation arrivent avec les lanceurs.
+- Démonstrations heuristiques, données autorisées et journal des coups locaux partagent la même chaîne. Les lanceurs utilisent les mêmes entrées que la ligne de commande Python.
 
 ## Apprentissage et évaluation
 
@@ -44,6 +44,8 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - Sur 400 paires romandes (graine 98273), gain de +4,65 points par donne contre le même réseau nu, IC 95 % [3,47, 5,83]. Sur 120 paires à 1 000 points (graine 70007) contre le bot heuristique, 142/240 victoires avec recherche, 117/240 sans. Par défaut la table joue avec `last.pt` et recherche, la référence de sélection `best.pt` reste disponible séparément.
 - `EVALUER.bat --serie` mesure les générations sur un même repère fixe. Les quatre générations restent proches de l’heuristique. Aucun avantage humain démontré. Copie locale restaurée puis reprise avec PyTorch 2.15 CPU et 2.7.1 CUDA, étapes 693 → 696 → 699.
 
-## Prochaines étapes
+## Reprise sur le PC
 
-4. Finaliser la documentation et vérifier les parcours. L’entraînement intensif revient à l’utilisateur.
+- 72 tests passent. `REPRENDRE.bat` prolonge la série active. `PREENTRAINER.bat` après une phase RL ou pour un corpus différent démarre une série séparée en important les poids. Le choix est enregistré dans `runs/actif.json` après sauvegarde. La série d’origine reste accessible par `--run runs/principal`.
+- Les limites courtes en nombre de parties utilisent un nombre réduit de tables. La reprise du RL conserve le réglage des lots sauf modification explicite. Une imitation interrompue peut aussi s’arrêter à la validation entre deux blocs.
+- À vérifier avant livraison — exécution depuis une archive Git propre, avec les dépendances isolées du projet.

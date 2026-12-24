@@ -15,7 +15,7 @@ WEIGHTS = re.compile(r"(?:last|best|gen-[0-9]{6,}|avant-rl|imitation(?:-best)?)\
 APPLICATION = ("jass.py", "pyproject.toml", "scripts/transfert.py", "scripts/pod_job.py")
 MODULES = ("__init__.py", "actions.py", "arena.py", "bots.py", "checkpoints.py", "cli.py", "dashboard.py",
            "dataset.py", "endgame.py", "engine.py", "evaluation.py", "features.py", "imitation.py", "learning.py", "model.py",
-           "network.py", "options.py", "records.py", "rules.py", "sources.py", "table.css", "validation.py", "webapp.py")
+           "network.py", "options.py", "records.py", "rules.py", "series.py", "sources.py", "table.css", "validation.py", "webapp.py")
 PREFIX = "runs/principal/"
 
 

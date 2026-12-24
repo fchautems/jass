@@ -17,11 +17,13 @@ def _order(length, seed, epoch, shard):
 
 
 @torch.inference_mode()
-def accuracy(model, data, split, device, batch=1024):
+def accuracy(model, data, split, device, batch=1024, stop=None):
     folder, manifest = data
     counts = np.zeros((2, 3), dtype=np.float64)
     model.eval()
     for block in manifest["files"][split]:
+        if stop:
+            return None
         x, masks, labels = read_shard(folder, block)
         for i in range(0, len(labels), batch):
             sl = slice(i, i + batch)
@@ -83,7 +85,9 @@ def pretrain(run, root, stop, *, epochs=4, batch=256, lr=0.002, save_every=30, r
         if stop:
             break
         elapsed = max(1e-6, time.monotonic() - start)
-        report = accuracy(run.model, data, "validation", run.device)
+        report = accuracy(run.model, data, "validation", run.device, stop=stop)
+        if report is None:
+            break
         m.update(epoch=epoch+1, shard=0, pos=0)
         losses = [r["perte"] for r in report.values() if r["n"]]
         if losses and (m["best_loss"] is None or np.mean(losses) < m["best_loss"]):
