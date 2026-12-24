@@ -1,0 +1,97 @@
+"""Tables synchronisées par décision. Aucun réseau n'accède aux objets de simulation."""
+from __future__ import annotations
+
+import random
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .actions import apply_action, legal_actions
+from .bots import BOT_NAMES, bot_action
+from .engine import GameState
+from .features import encode
+from .network import predict
+from .options import GameOptions
+
+LEARNER = "apprenant"
+
+
+@dataclass
+class Table:
+    options: GameOptions
+    seed: int
+    policies: tuple[str, str]
+    score: tuple[int, int] = (0, 0)
+    starter: int | None = None
+    moves: list = field(default_factory=list)
+
+    def __post_init__(self):
+        self.rng = random.Random(self.seed ^ 0xF124)
+        self.game = GameState(self.options, next_dealer_starter=self.starter)
+        self.game.score.update(enumerate(self.score))
+        self.deal = self.game.start_deal(seed=self.seed)
+
+    def finish(self):
+        self.game.finish_deal_if_done()
+        return self.game.score_tuple(), self.game.next_dealer_starter, self.game.is_game_over()
+
+
+def play_batch(tables, models, device, rng=None):
+    """Un passage par réseau et par tour pour tout le groupe de tables."""
+    for _ in range(38):  # chibre éventuel, contrat puis 36 poses
+        pending = defaultdict(list)
+        active = False
+        for t in tables:
+            seat = t.deal.actor
+            if seat is None:
+                continue
+            active = True
+            who = t.policies[seat % 2]
+            view = t.deal.view_for(seat, t.score)
+            legal = legal_actions(view)
+            if len(legal) == 1:
+                apply_action(t.deal, legal[0])
+            elif who in BOT_NAMES:
+                apply_action(t.deal, bot_action(view, who, t.rng, legal))
+            else:
+                pending[who].append((t, seat, encode(view, legal)))
+        for who, batch in pending.items():
+            training = who == LEARNER
+            actions, logp, values = predict(models[who], [item[2] for item in batch], device,
+                                             rng=rng if training else None)
+            for i, (t, seat, obs) in enumerate(batch):
+                if training:
+                    t.moves.append((seat % 2, *obs, int(actions[i]), logp[i], values[i]))
+                apply_action(t.deal, int(actions[i]))
+        if not active:
+            break
+    if not all(t.deal.finished for t in tables):
+        raise RuntimeError("Une table n’a pas terminé sa donne")
+
+
+def team_returns(t: Table, score, finished):
+    """Le zéro de la récompense se situe à égalité. La même cible vaut pour les deux partenaires."""
+    diff = t.deal.deal_points_by_team[0] - t.deal.deal_points_by_team[1]
+    result = diff / 157
+    if finished:
+        result += 0.6 * np.sign(score[0] - score[1])
+    result = float(np.clip(result, -4, 4))
+    return result, -result
+
+
+def rollout(jobs, model, opponent, device, seed):
+    """Retourne les décisions de la politique courante seulement, jamais celles de l'adversaire figé."""
+    models = {LEARNER: model}
+    if opponent is not None:
+        models["ancien"] = opponent
+    tables = [Table(**job) for job in jobs]
+    play_batch(tables, models, device, np.random.default_rng(seed))
+    rows, states = [], []
+    for t in tables:
+        score, starter, finished = t.finish()
+        rewards = team_returns(t, score, finished)
+        rows.extend((*move, rewards[team]) for team, *move in t.moves)
+        states.append(((0, 0), None) if finished else (score, starter))
+    arrays = tuple(np.stack(items) for items in zip(*rows, strict=True)) if rows else ()
+    return arrays, states

@@ -116,7 +116,9 @@ def weights(model: JassNet) -> dict:
 
 def load_model(path: Path, device="cpu"):
     state = read_state(path)
-    model = JassNet(state["hidden"])
+    # Le chargement d'un adversaire ne doit pas décaler la permutation des mini-lots.
+    with torch.random.fork_rng(devices=[]):
+        model = JassNet(state["hidden"])
     model.load_state_dict(state["model"])
     if not all(torch.isfinite(param).all() for param in model.parameters()):
         raise ValueError("Poids invalides")

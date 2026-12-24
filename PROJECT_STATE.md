@@ -21,8 +21,13 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - PyTorch 2.7.1+cu118 sur F: reconnaît la GTX 1070 Ti et passe un calcul avant et arrière, ainsi qu’une première inférence du réseau de 79 023 paramètres. 50 tests passés, dont interchangeabilité des mains cachées, permutation des couleurs, masquage et rechargement.
 - Démonstrations heuristiques, données autorisées et journal des coups locaux partagent la même chaîne. Pour cette étape intermédiaire, les modules sont appelables par Python et les commandes de la documentation arrivent avec les lanceurs.
 
+## Apprentissage et évaluation
+
+- 55 tests passés. Les tests incluent arrêt en cours d’époque, reprise de PPO avec état de l’optimiseur et tirages, conservation des générations, contrôle des deux têtes de politique et de la valeur, évaluation en donnes et en parties. Sur CPU, les poids finaux interrompus et continus concordent au bit près à limites de lots identiques.
+- Essais isolés dans `.local`. Après quatre époques sur 180 donnes de démonstration produites par le bot, précision de validation des cartes de 53,7 à 69,9 % sur 605 décisions. Norme du changement des paramètres 7,56. 128 donnes de PPO sur GPU puis 64 sur CPU, poids identiques au transfert, évolution de norme 0,282 sur CPU. Aucune conclusion de supériorité sur ces petits échantillons.
+- Mesure exploratoire locale en FP32, mini-lots de 1 024, médiane des trois derniers lots sur quatre hors démarrage. 32, 96 et 192 tables donnent respectivement 158, 198 et 171 donnes/s sur CPU, 108, 171 et 201 sur GTX. Débit dépendant des positions, du profil et de la machine.
+
 ## Prochaines étapes
 
-2. Imitation et apprentissage par équipe.
-3. Reprise, évaluation appariée, interface, suivi, lanceurs et transfert RunPod.
+3. Commandes, interface, suivi, lanceurs et transfert RunPod.
 4. Vérification finale des parcours et limites. L’entraînement intensif revient à l’utilisateur.
