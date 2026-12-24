@@ -5,7 +5,7 @@ import json
 import numpy as np
 from jass.game.rule_schieber import RuleSchieber
 
-from jass_chibre.actions import CARD_ID, CONTRACTS, CARDS
+from jass_chibre.actions import CARD_ID, CARDS, CONTRACTS
 from jass_chibre.rules import card_strength
 from jass_chibre.validation import validate
 

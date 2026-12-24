@@ -1,8 +1,18 @@
 import pytest
 
 from jass_chibre import (
-    Card, GameOptions, GameState, NoTrump, Rank, Suit, TrumpChoice,
-    build_deck, card_points, detect_announcements, determine_trick_winner, legal_cards,
+    Card,
+    GameOptions,
+    GameState,
+    NoTrump,
+    Rank,
+    Suit,
+    TrumpChoice,
+    build_deck,
+    card_points,
+    detect_announcements,
+    determine_trick_winner,
+    legal_cards,
 )
 from jass_chibre.model import CONTRACTS
 from jass_chibre.validation import validate

@@ -15,8 +15,14 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 - 43 tests passés. `python -m jass_chibre.validation --donnes 12000` avec `PYTHONPATH=src`, graine 42. 2 000 donnes par profil, 432 000 poses, 4 991 chibres, invariants vérifiés.
 - Contrôle supplémentaire avec `scripts/compare_jass_kit.py --donnes 10000` et jass-kit 2.0.5 dans le chemin Python de test. 360 000 décisions et calculs de fin de pli. 552 divergences de masque, toutes de la catégorie décrite dans RULES. Aucun écart sur les vainqueurs et les points contrôlés. Le paquet GPL n’est ni copié ni requis par le jeu.
 
+## Données et représentation
+
+- [DONNEES.md](DONNEES.md) décrit l’audit des références, les réserves d’utilisation et le format. Aucune archive humaine enregistrée ni exploitée en apprentissage. Import et contrôle d’intégrité testés sur fixtures synthétiques aux formats JSON gzip, CSV et statistiques, accès réseau simulé pour le test de récupération.
+- PyTorch 2.7.1+cu118 sur F: reconnaît la GTX 1070 Ti et passe un calcul avant et arrière, ainsi qu’une première inférence du réseau de 79 023 paramètres. 50 tests passés, dont interchangeabilité des mains cachées, permutation des couleurs, masquage et rechargement.
+- Démonstrations heuristiques, données autorisées et journal des coups locaux partagent la même chaîne. Pour cette étape intermédiaire, les modules sont appelables par Python et les commandes de la documentation arrivent avec les lanceurs.
+
 ## Prochaines étapes
 
-2. Vue publique, politiques, préparation contrôlée, imitation et apprentissage par équipe.
+2. Imitation et apprentissage par équipe.
 3. Reprise, évaluation appariée, interface, suivi, lanceurs et transfert RunPod.
 4. Vérification finale des parcours et limites. L’entraînement intensif revient à l’utilisateur.

@@ -5,7 +5,14 @@ from dataclasses import dataclass, field
 
 from .model import Announcement, Card, Contract, NoTrump, Rank, Suit, Team, TrumpChoice
 from .options import GameOptions
-from .rules import build_deck, compare_announcements, detect_announcements, determine_trick_winner, legal_cards, trick_points
+from .rules import (
+    build_deck,
+    compare_announcements,
+    detect_announcements,
+    determine_trick_winner,
+    legal_cards,
+    trick_points,
+)
 
 
 @dataclass(frozen=True)

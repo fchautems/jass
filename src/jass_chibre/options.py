@@ -42,11 +42,11 @@ class GameOptions:
         object.__setattr__(self, "multipliers", tuple(self.multipliers))
 
     @staticmethod
-    def normal() -> "GameOptions":
+    def normal() -> GameOptions:
         return GameOptions()
 
     @staticmethod
-    def with_pique_double() -> "GameOptions":
+    def with_pique_double() -> GameOptions:
         return GameOptions(target_score=1500, pique_double=True)
 
     @property

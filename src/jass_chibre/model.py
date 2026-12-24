@@ -49,7 +49,7 @@ class Team(int, Enum):
     TEAM_1_3 = 1
 
     @staticmethod
-    def of_player(player: int) -> "Team":
+    def of_player(player: int) -> Team:
         if player not in range(4):
             raise ValueError(f"player must be 0..3, got {player}")
         return Team.TEAM_0_2 if player % 2 == 0 else Team.TEAM_1_3
@@ -63,11 +63,11 @@ class TrumpChoice:
     chibre: bool = False
 
     @staticmethod
-    def direct(suit: Contract) -> "TrumpChoice":
+    def direct(suit: Contract) -> TrumpChoice:
         return TrumpChoice(suit=suit, chibre=False)
 
     @staticmethod
-    def pass_to_partner() -> "TrumpChoice":
+    def pass_to_partner() -> TrumpChoice:
         return TrumpChoice(suit=None, chibre=True)
 
 

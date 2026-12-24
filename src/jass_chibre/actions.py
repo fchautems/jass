@@ -8,7 +8,7 @@ from .rules import legal_cards
 CARDS = tuple(Card(suit, rank) for suit in CONTRACTS[:4] for rank in reversed(Rank))
 CARD_ID = {card: i for i, card in enumerate(CARDS)}
 CARD_NAMES = tuple(s + r for s in "DHSC" for r in ("A", "K", "Q", "J", "10", "9", "8", "7", "6"))
-CARD_BY_NAME = dict(zip(CARD_NAMES, CARDS))
+CARD_BY_NAME = dict(zip(CARD_NAMES, CARDS, strict=False))
 BID = 36
 PASS = BID + len(CONTRACTS)
 N_ACTIONS = PASS + 1
