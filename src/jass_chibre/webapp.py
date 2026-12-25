@@ -402,7 +402,7 @@ def _settings(session):
         _select("adversaires", "Adversaires", choices, session.rivals),
         '<label hidden>Génération adverse<input name="adversaires_gen" type="number" min="0"></label>',
         _select("vitesse", "Rythme des coups", {125: "Express", 450: "Rapide", 850: "Normal", 1500: "Lent"}, session.speed),
-        _select("v2", "Réseaux · réflexion", {0: "V1 · réglage ci-dessous", 4: "V2 · rapide (4 tirages)",
+        _select("v2", "Réseaux · réflexion", {0: "V1 · fin de donne", 4: "V2 · rapide (4 tirages)",
                  12: "V2 · normal (12 tirages)", 20: "V2 · approfondi (20 tirages)",
                  32: "V2 · long (32 tirages)"}, session.search_v2),
         _select("fin", "V1 uniquement · trois derniers plis", {0: "Réseau seul", 12: "Recherche · 12 tirages",
@@ -434,6 +434,11 @@ def _settings(session):
     const presets={json.dumps(presets)};
     const form=document.querySelector('#settings form');
     const fields=form.elements;
+    fields.v2.onchange=()=>{{
+      fields.fin.disabled=fields.v2.value!=='0';
+      fields.fin.parentElement.style.display=fields.fin.disabled?'none':'grid';
+    }};
+    fields.v2.onchange();
     for(const key of ['partenaire','adversaires']) {{
       const number=fields[key+'_gen'];
       fields[key].onchange=()=>{{
@@ -481,7 +486,19 @@ def render_page(session: WebSession) -> str:
     )
     stock = " · ".join(f"J{p} stöck" for p in sorted(deal.revealed_stoeck))
     info = " · ".join(x for x in (announcements, stock) if x) or "Aucune annonce révélée"
-    labels = [escape(BOT_LABELS.get(n, n)) for n in (session.partner, session.rivals)]
+    def player_label(name):
+        label = escape(BOT_LABELS.get(name, name))
+        if name in session.policies:
+            generation = session.policies[name].model.snapshot.get("generation")
+            if generation is not None:
+                return f"G{generation}" if name.startswith("gen-") else f"{label} · G{generation}"
+        return label
+
+    labels = [player_label(n) for n in (session.partner, session.rivals)]
+    mode = ""
+    if session.policies:
+        mode = (f"<br>V2 · {session.search_v2} tirages" if session.search_v2 else
+                f"<br>V1 · fin de donne ({session.endgame} tirages)" if session.endgame else "<br>V1 · réseau seul")
     msg = escape(session.messages[-1]) if session.messages else ""
     main = f"""<header class="topbar">
       <div class="brand"><span class="flag" aria-hidden="true">✚</span><h1 aria-label="Jass Chibre romand">Jass <span>Chibre romand</span></h1></div>
@@ -496,7 +513,7 @@ def render_page(session: WebSession) -> str:
     </section><aside class="sidebar">{_scoreboard_html(session)}
     {_last_trick_html(session)}
     <div class="panel notes"><h2>À la table</h2><p>{info}</p><p aria-live="polite">{msg}</p></div>
-    <div class="lineup">Partenaire · {labels[0]}<br>Adversaires · {labels[1]}</div></aside></main>
+    <div class="lineup">Partenaire · {labels[0]}<br>Adversaires · {labels[1]}{mode}</div></aside></main>
     {_settings(session)}
     """
     return _layout(main, session.should_auto_advance(), session.speed * (2 if session.table_trick else 1))

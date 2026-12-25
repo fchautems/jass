@@ -82,3 +82,7 @@ Voir la section 9 de V2.md. Ajout des lanceurs PERFECTIONNER_V2, EVALUER_V2 et D
 ## Encodage et transfert V2.1
 
 Validation isolée du noyau étendu dans build/v2-qa. Les essais de transfert portable et les 21 tests ciblant l'apprentissage, l'encodeur et le superviseur simulé passent. Recompiler le dossier principal avec COMPILER_V2.bat après la fin des duels qui utilisent la DLL. La copie de la série dans .local/qa-v2-reprise ne sert qu'aux essais.
+
+## Contrôles de la distillation
+
+Deux candidats issus de G9368 évalués sur 4 096 donnes, essais et résultats dans V2.md §11. Aucun promu. Les empreintes de last.pt, best.pt, gen-009368.pt et mesures.jsonl de runs/principal correspondent à l'archive originale. Partie complète automatisée dans Edge sur F avec sélection du partenaire G9368 par numéro, V2 à 12 tirages et adversaires best.pt, deux donnes, 134 à 220. La table précise la génération et le niveau de recherche.

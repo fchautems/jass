@@ -99,10 +99,15 @@ def positions(actor, seed, count, device):
 
 
 def train(a, stop):
-    dev = configure(a.device, 2, a.seed)
+    dev = configure(a.device, a.threads, a.seed)
     teacher = load_model(a.modele, dev)
     belief = Belief().to(dev)
     student = load_model(a.modele, dev)
+    if a.prudent:
+        # Les cartes ne doivent pas modifier l'atout, le chibre ni le critique.
+        student.requires_grad_(False)
+        student.card.requires_grad_(True)
+        student.local_card.requires_grad_(True)
     opt = torch.optim.AdamW(belief.parameters(), lr=0.002)
     opt2 = torch.optim.AdamW(student.parameters(), lr=0.00015)
     directory = a.sortie
@@ -110,6 +115,16 @@ def train(a, stop):
     path = directory / "auxiliaire.pt"
     best_path = directory / "possession.pt"
     identity = (hashlib.sha256(a.modele.read_bytes()).hexdigest(), a.seed, a.tirages, a.conseils)
+    if a.possession:
+        if not a.conseils:
+            raise ValueError("--possession nécessite des conseils de recherche")
+        # Réseau figé, distinct de celui qui apprend avec les mains réelles de ce lot.
+        attach(teacher, a.possession)
+        identity += (hashlib.sha256(a.possession.read_bytes()).hexdigest(),)
+    if a.prudent:
+        if not a.conseils:
+            raise ValueError("--prudent nécessite des conseils de recherche")
+        identity += ("cartes-seules-v1",)
     if a.conseils and not library():
         raise RuntimeError("Compiler le moteur natif avant distillation")
     source = path
@@ -193,18 +208,22 @@ def train(a, stop):
         random.Random(a.seed + k).shuffle(valid)
         targets = []
         for i in valid[: a.conseils]:
-            scores = search(rows[i][0], teacher, a.tirages)
+            scores = search(rows[i][0], teacher, a.tirages, threads=a.threads)
             if not scores:
                 continue
             q = torch.full((43,), -1e9, device=dev)
             for act, val in scores.items():
                 q[act] = val / 10
-            targets.append((i, q.softmax(0)))
+            targets.append((i, q))
         if targets:
             ids = [i for i, _ in targets]
             with torch.no_grad():
-                prior = teacher(x[ids], m[ids])[0].softmax(1)
-            label = 0.5 * torch.stack([q for _, q in targets]) + 0.5 * prior
+                logits = teacher(x[ids], m[ids])[0]
+                prior = logits.softmax(1)
+                advice = torch.stack([q for _, q in targets])
+                # Si la recherche ne départage pas les cartes, conserver la politique de référence.
+                target = (advice + logits if a.prudent else advice).softmax(1)
+                label = 0.5 * target + 0.5 * prior
             loss2 = F.cross_entropy(student(x[ids], m[ids])[0], label)
             opt2.zero_grad()
             loss2.backward()
@@ -244,9 +263,12 @@ if __name__ == "__main__":
     p.add_argument("--lots", type=int, default=4)
     p.add_argument("--tirages", type=int, default=8)
     p.add_argument("--conseils", type=int, default=32)
+    p.add_argument("--possession", type=Path, help="Auxiliaire figé pour les conseils de recherche")
+    p.add_argument("--prudent", action="store_true", help="Réviser seulement les cartes en conservant le prior du réseau")
     p.add_argument("--device", default="auto")
+    p.add_argument("--threads", type=int, default=2)
     args = p.parse_args()
-    if args.lots < 1 or args.seed < 0 or args.conseils < 0 or not 1 <= args.tirages <= 128:
+    if min(args.lots, args.threads) < 1 or args.seed < 0 or args.conseils < 0 or not 1 <= args.tirages <= 128:
         p.error("Paramètres invalides")
     from .network import read_state
     from .series import active

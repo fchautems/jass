@@ -208,13 +208,22 @@ function drawRanks(track){
 }
 
 function drawExternal(){
-  const rows=(D.external||[]).map(r=>[
-    `G${r.generation} · ${safe(r.version)} · ${fmt(r.tirages)} tirages`,safe(r.adversaire),
+  const last=D.external?.[0];
+  $("stamm").hidden=!last;
+  if(!last)return;
+  const names={"pimc:roll=strong":"PIMC fort","net:strong":"Réseau fort",net:"Réseau",pimc:"PIMC",heuristic:"Heuristique"};
+  const rival=r=>safe(names[r.adversaire]||r.adversaire);
+  const rows=D.external.map(r=>[
+    `G${r.generation} · ${safe(r.version)} · ${fmt(r.tirages)} tirages`,rival(r),
     `${fmt(r.victoires)} / ${fmt(r.rencontres)}`,pct(r.taux_victoire),score(r.ecart),interval(r.ic_points),
     `${fmt(r.nous_secondes_par_donne,2)} / ${fmt(r.stamm_secondes_par_donne,2)} s`,new Date(r.date).toLocaleDateString("fr-CH")
   ]);
-  $("stamm").hidden=!rows.length;
-  $("stamm").innerHTML='<h2>Défi Stammtisch</h2><p>Mode simple de Stammtisch · Deux positions par distribution, sans annonces ni stöck. Temps mesuré par équipe et par donne.</p>'+
+  const ci=last.ic_score, enough=ci && last.rencontres>=60 && ci[0]<ci[1];
+  const status=!enough?"À confirmer":ci[0]>.5?"Avantage Jass":ci[1]<.5?"Avantage Stammtisch":"Écart incertain";
+  $("stamm").innerHTML=`<h2>Défi Stammtisch</h2>
+    <div class="big"><b>${pct(last.taux_victoire)}</b><span>de victoires face à ${rival(last)} · dernier test</span>
+    <em class="chip ${status==="Avantage Jass"?"":status==="Avantage Stammtisch"?"bad":"mid"}">${status}</em></div>
+    <p>${ci?"Intervalle à 95 % du score, nuls à moitié · "+pct(ci[0])+" à "+pct(ci[1])+". ":""}Mode simple, places inversées, sans annonces ni stöck. Temps par équipe et par donne.</p>`+
     table(["Notre IA","Adversaire","Gagnées","Victoires","Pts / donne","IC 95 % · pts","Nous / eux","Date"],rows);
 }
 function drawPossession(){
@@ -262,13 +271,14 @@ function drawDetails(){
     lineChart($("mini"+i),vals,null,null,true);
   });
 }
-function render(){
+function render(onlyCounters=false){
   counters();
   const h=D.hardware||{}, parts=[];
   if (Number.isFinite(h.cpu)) parts.push("CPU "+h.cpu+" %");
   if (Number.isFinite(h.gpu)) parts.push("GPU 0 "+h.gpu+" %","VRAM "+fmt(h.used)+" / "+fmt(h.capacity)+" Mio");
   $("materiel").hidden=!parts.length;
   $("materiel").textContent="Ensemble du PC · "+parts.join("   /   ");
+  if(onlyCounters===true)return;
   options("profil",Object.keys(D.curves));
   $("profilLabel").hidden=view!=="niveau"||!Object.keys(D.curves).length;
   if(view==="niveau"){
@@ -308,16 +318,20 @@ $("stop").onclick=async()=>{
     if(!r.ok)throw Error();
   }catch{window.alert("Arrêt non confirmé. Vérifiez la console avant de réessayer.")}
 };
-let previous=JSON.stringify(D);
+function content(data){
+  if(view==="resultats")return [data.results,data.external];
+  if(view==="details")return [data.training,data.imitation,data.gates,data.test,data.sources];
+  return [data.curves,data.gates,data.possession,data.external,data.best];
+}
 async function refresh(){
   try{
     const r=await fetch("/stats/live",{cache:"no-store"});
     if(!r.ok)throw Error();
-    const next=await r.json(),text=JSON.stringify(next);
+    const next=await r.json();
     document.body.classList.remove("off");
-    if(text!==previous){
-      D=next;previous=text;render();
-    }else counters();
+    const unchanged=JSON.stringify(content(next))===JSON.stringify(content(D));
+    D=next;
+    render(unchanged);
   }catch{
     document.body.classList.add("off");document.body.classList.remove("live");
     $("etat").textContent="Suivi déconnecté";$("clock").textContent="Relancez STATISTIQUES.bat pour rétablir le suivi.";
