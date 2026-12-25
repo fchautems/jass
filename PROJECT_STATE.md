@@ -90,3 +90,7 @@ Deux candidats issus de G9368 évalués sur 4 096 donnes, essais et résultats d
 ## Livraison locale V2.1
 
 Bibliothèque build/v2 recompilée. 93 tests, Ruff et contrôles de la table réussis. Résultats et débit mesuré dans V2.md §12. Pas de preuve que la V2 surpasse Stammtisch PIMC fort à 32 tirages. Autres mesures en cours sur F, .local/stamm/v21-comparaison64-*.jsonl sur les mêmes 384 distributions et .local/stamm/v21-net32-0.jsonl sur les 256 premières distributions du test V1 contre net:strong.
+
+## État final · 25 décembre 2026
+
+Les comparaisons précédentes sont terminées. Détail dans V2.md §13. Avec G9368 et l'auxiliaire de 128 lots, 272/512 contre le réseau fort de Stammtisch et 394/768 contre PIMC fort à 64 tirages. L'avantage sur PIMC reste à confirmer. Six bilans locaux visibles dans Évaluations. Vérifications sur le serveur HTTP final dans Edge de 360 à 1 440 pixels et partie à 64 tirages terminée. 93 tests passés et Ruff sans erreur. Aucun entraînement ou duel laissé actif. Série personnelle inchangée. Relancer JOUER.bat ou STATISTIQUES.bat. Pour la prochaine étude, garder ces distributions comme référence et réserver des graines inédites pour valider une nouvelle politique.
