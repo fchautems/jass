@@ -26,3 +26,5 @@ models/
 *.pem
 *.key
 *.sqlite*
+
+.codex-attachments/
