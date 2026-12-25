@@ -59,7 +59,7 @@ def play_batch(tables, models, device, rng=None, endgame=0):
         for who, batch in pending.items():
             training = who == LEARNER
             actions, logp, values = predict(models[who], [item[2] for item in batch], device,
-                                             rng=rng if training else None)
+                                             rng=rng if training else None, actions_only=not training)
             for i, (t, seat, obs, public) in enumerate(batch):
                 if training:
                     t.moves.append((seat % 2, *obs, int(actions[i]), logp[i], values[i]))

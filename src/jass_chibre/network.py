@@ -72,19 +72,25 @@ def tensors(x, mask, device):
 
 
 @torch.inference_mode()
-def predict(model, observations, device="cpu", rng=None):
+def predict(model, observations, device="cpu", rng=None, *, actions_only=False):
     """Un seul passage par lot, échantillonnage reproductible indépendant du GPU."""
     x, masks = map(np.stack, zip(*observations, strict=False))
     logits, values = model(*tensors(x, masks, device))
+    if actions_only and rng is None:
+        return logits.argmax(dim=1).cpu().numpy(), None, None
     logp = logits.log_softmax(dim=1)
     if rng is None:
         actions = logits.argmax(dim=1)
     else:
-        probs = logp.exp().cpu().numpy()
+        # Un seul retour GPU vers CPU, sans renvoyer les actions au GPU.
+        size = logp.shape[1]
+        packed = torch.cat((logp.exp(), logp, values[:, None]), dim=1).cpu().numpy()
+        probs = packed[:, :size]
         # Tirage par CDF en double précision, y compris face à des probabilités très petites.
         cumulative = np.cumsum(probs, axis=1, dtype=np.float64)
         draws = rng.random((len(probs), 1)) * cumulative[:, -1:]
-        actions = torch.as_tensor((cumulative <= draws).sum(axis=1), device=device)
+        actions = (cumulative <= draws).sum(axis=1)
+        return actions, packed[np.arange(len(actions)), size + actions], packed[:, -1].copy()
     selected = logp.gather(1, actions[:, None]).squeeze(1)
     return actions.cpu().numpy(), selected.cpu().numpy(), values.cpu().numpy()
 
@@ -133,4 +139,4 @@ class NeuralPlayer:
         self.model = load_model(path)
 
     def __call__(self, view):
-        return int(predict(self.model, [encode(view)])[0][0])
+        return int(predict(self.model, [encode(view)], actions_only=True)[0][0])
