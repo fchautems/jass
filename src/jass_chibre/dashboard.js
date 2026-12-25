@@ -32,7 +32,7 @@ function options(id,keys,all=false){
 function table(head,rows){
   return `<div class="scroll"><table><thead><tr>${head.map(s=>"<th>"+s+"</th>").join("")}</tr></thead><tbody>${rows.map(row=>"<tr>"+row.map(s=>"<td>"+s+"</td>").join("")+"</tr>").join("")}</tbody></table></div>`;
 }
-let D=JSON.parse($("initial").textContent), unit="points", duelUnit="partie", view="niveau", expand=false;
+let D=JSON.parse($("initial").textContent), unit="points", promotion=false, view="niveau", expand=false;
 function counters(){
   const l=D.last,active=D.running;
   document.body.classList.toggle("live",active);
@@ -45,7 +45,7 @@ function counters(){
   const rl=l.type==="rl";
   $("counts").innerHTML=rl?
     metric(0,"Donnes jouées",fmt(l.donnes))+metric(1,"Parties terminées",fmt(l.parties))+
-    metric(2,"Génération",fmt(D.generation),"Champion G"+D.best)+metric(3,active?"Débit du dernier lot":"Dernier débit",fmt(l.donnes_s),"donnes/s"):
+    metric(2,"Champion actuel","G"+D.best,"· dernière G"+D.generation)+metric(3,active?"Débit du dernier lot":"Dernier débit",fmt(l.donnes_s),"donnes/s"):
     metric(0,"Exemples vus",fmt(l.exemples||0))+metric(1,"Époques terminées",fmt(l.epoque||0))+
     metric(2,"Mises à jour",fmt(l.etape||0))+metric(3,"Dernier débit",fmt(l.exemples_s),"exemples/s");
   $("footer").textContent=active?"Fermer cet onglet laisse l’entraînement en cours.":"Une donne compte 9 plis. Une partie s’achève à l’objectif de points.";
@@ -69,11 +69,13 @@ function lineChart(target,points,base,format,detail=false){
   const step=[1,2,2.5,5,10].find(m=>m*scale>=tick)*scale;
   lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;
   const X=x=>pad+(x-xs[0])/(xs.at(-1)-xs[0]||1)*(end-pad), Y=y=>top+(hi-y)/(hi-lo)*(bottom-top);
-  const coords=points.map(p=>X(p.x).toFixed(2)+","+Y(p.y).toFixed(2)).join(" ");
+  const coordsOf=key=>points.map(p=>X(p.x).toFixed(2)+","+Y(p[key]).toFixed(2)).join(" ");
+  const coords=coordsOf(detail?"y":"avg");
+  const raw=detail?"":`<polyline points="${coordsOf("y")}" fill="none" stroke="#bcbae1" stroke-width="1.6" stroke-linejoin="round"/>`;
   let grid="";
   for(let k=0;k<=Math.round((hi-lo)/step);k++){
     const value=lo+step*k,y=Y(value);
-    grid+=`<path d="M${pad} ${y}H${end}" stroke="#e0e6dd"/><text x="${pad-9}" y="${y+4}" text-anchor="end">${fmt(value,step<1?step<.1?3:2:step%1?1:0)}</text>`;
+    grid+=`<path d="M${pad} ${y}H${end}" stroke="#e5e6f1"/><text x="${pad-9}" y="${y+4}" text-anchor="end">${fmt(value,step<1?step<.1?3:2:step%1?1:0)}</text>`;
   }
   const n=Math.min(points.length,Math.max(2,Math.floor(w/(detail?87:70))));
   for(let i=0;i<n;i++){
@@ -81,14 +83,14 @@ function lineChart(target,points,base,format,detail=false){
     grid+=`<text x="${X(x)}" y="${h-5}" text-anchor="${i===n-1?'end':i===0?'start':'middle'}">${detail?"":"G"}${fmt(x)}</text>`;
   }
   const first=X(xs[0]),last=X(xs.at(-1)),uid=target.id;
-  const dots=points.length>70?"":points.map(p=>`<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="2.8" fill="#057557"/>`).join("");
-  const focus=detail?"":`<g visibility="hidden"><line y1="${top}" y2="${bottom}" stroke="#518475" stroke-dasharray="3 4"/><circle r="5" fill="#067656" stroke="white" stroke-width="2"/></g>`;
+  const dots=!detail||points.length>70?"":points.map(p=>`<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="2.8" fill="#057557"/>`).join("");
+  const focus=detail?"":`<g visibility="hidden"><line y1="${top}" y2="${bottom}" stroke="#518475" stroke-dasharray="3 4"/><circle r="5" fill="#6751e1" stroke="white" stroke-width="2"/></g>`;
   target.innerHTML=`<svg role="img" aria-label="${detail?'Courbe par étape':'Évolution par génération'}" viewBox="0 0 ${w} ${h}">
-    <defs><linearGradient id="fill-${uid}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1e9b75" stop-opacity=".22"/><stop offset="1" stop-color="#1e9b75" stop-opacity=".015"/></linearGradient></defs>
-    ${grid}<polygon points="${first},${bottom} ${coords} ${last},${bottom}" fill="url(#fill-${uid})"/>
+    <defs><linearGradient id="fill-${uid}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8974ff" stop-opacity=".22"/><stop offset="1" stop-color="#8974ff" stop-opacity=".015"/></linearGradient></defs>
+    ${grid}${raw}<polygon points="${first},${bottom} ${coords} ${last},${bottom}" fill="url(#fill-${uid})"/>
     ${base===null?"":`<path d="M${pad} ${Y(base)}H${end}" stroke="#778b82" stroke-width="1.6" stroke-dasharray="5 5"/>`}
-    <polyline points="${coords}" stroke="#087654" stroke-linejoin="round" stroke-width="${detail?2:3}" fill="none"/>${dots}
-    <circle cx="${last}" cy="${Y(points.at(-1).y)}" r="6" fill="#047655" stroke="#fffefa" stroke-width="2"/>${focus}</svg>`;
+    <polyline points="${coords}" stroke="#6751e1" stroke-linejoin="round" stroke-width="${detail?2:3}" fill="none"/>${dots}
+    <circle cx="${last}" cy="${Y(points.at(-1).avg??points.at(-1).y)}" r="6" fill="#6751e1" stroke="#fffefa" stroke-width="2"/>${focus}</svg>`;
   if(detail)return;
   target.tabIndex=0;
   target.setAttribute("aria-label","Explorer les générations avec les flèches");
@@ -99,7 +101,7 @@ function lineChart(target,points,base,format,detail=false){
     const p=points[i],x=X(p.x);index=i;
     mark.setAttribute("visibility","visible");mark.setAttribute("transform",`translate(${x},0)`);
     mark.querySelector("circle").setAttribute("cy",Y(p.y));
-    tip.innerHTML=`<b>G${p.x} · ${format(p.y)}</b><br>${fmt(p.d)} donnes jouées${p.ci?"<br>IC 95 % · "+interval(p.ci):""}`;
+    tip.innerHTML=`<b>G${p.x} · ${format(p.y)}</b><br>Moyenne · ${format(p.avg)}<br>${fmt(p.d)} donnes jouées${p.ci?"<br>IC 95 % · "+interval(p.ci):""}`;
     tip.hidden=false;tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,x> w/2?x-12-tip.offsetWidth:x+12))+"px";
   }
   target.onpointermove=e=>{
@@ -113,61 +115,108 @@ function lineChart(target,points,base,format,detail=false){
   };
 }
 function drawTrend(track){
-  const values=track?.points||[], end=values.at(-1), wins=unit==="wins";
+  const width=Number($("window").value);
+  // Le journal conserve le repère G0 même si les premières générations ont été purgées.
+  const values=(track?.points||[]).filter(p=>p.generation>0).slice(-width);
+  const end=values.at(-1), wins=unit==="wins";
   $("units").hidden=!end;
-  $("curveTitle").textContent=end?"Face au bot de référence":"Niveau de jeu";
   if(!end){
     $("summary").textContent="";
     $("legend").textContent="";
-    $("graph").innerHTML=cover("En attente du premier contrôle",D.last.type==="rl"?"La courbe apparaît après la première génération évaluée.":"L’imitation prépare le réseau. Les comparaisons commencent avec le jeu par équipes.");
+    $("graph").innerHTML=cover("En attente du premier contrôle","La courbe apparaît après la première génération évaluée.");
     return;
   }
-  const delta=end.gain_initial, ci=end.ic_gain;
-  const verdict=!(end.generation&&ci&&track.paires>=30)?"À confirmer":ci[0]>0?"En progrès":ci[1]<0?"En recul":"Écart incertain";
-  const css=verdict==="En progrès"?"":verdict==="En recul"?"bad":"mid";
   const value=wins?p=>p.taux_victoire*100:p=>p.ecart;
   const format=wins?x=>fmt(x,1)+" %":v=>sign(v)+" pts";
-  const diff=Number.isFinite(delta)?`${sign(delta)} points par donne par rapport à G0${ci&&end.generation?" · IC 95 % "+interval(ci):""}`:"Génération "+end.generation+" · Comparaison au bot heuristique";
-  $("summary").innerHTML=`<div class="big"><b>${format(value(end))}</b><span>${wins?"de victoires":"par donne"} · G${end.generation}</span><em class="chip ${css}">${verdict}</em></div><div class="note">${diff}</div>`;
-  lineChart($("graph"),values.map(p=>({x:p.generation,y:value(p),d:p.donnes,ci:wins?null:p.ic_points})),wins?50:0,format);
-  $("legend").innerHTML=`<span class="key"><i></i>IA par génération</span><span class="key"><i class="dash"></i>${wins?"50 %":"Égalité"}</span><span>Mêmes ${fmt(2*track.paires)} donnes · Places échangées</span>`;
+  const mean=arr=>arr.reduce((sum,p)=>sum+value(p),0)/arr.length;
+  const k=Math.floor(values.length/2);
+  let trend="En attente de deux mesures", style="mid";
+  if(k){
+    const delta=mean(values.slice(-k))-mean(values.slice(-2*k,-k));
+    trend=(Math.abs(delta)<.05?"≈ 0":sign(delta))+(wins?" pt de %":" pts")+" · "+k+" dernières vs "+k+" précédentes";
+    style=delta<-.05?"bad":delta>.05?"":"mid";
+  }
+  $("summary").innerHTML=`<div class="big"><b>${format(value(end))}</b><span>${wins?"de victoires":"par donne"} · G${end.generation}</span>
+    <em class="chip ${style}" title="Moyenne des dernières générations moins celle du bloc précédent, à taille égale. Tendance indicative.">${trend}</em></div>
+    <div class="note">Face au ${label(track.contre).toLowerCase()} · ${fmt(track.paires)} paires identiques, places inversées</div>`;
+  const smooth=Math.min(30,Math.max(2,Math.round(Math.sqrt(values.length))));
+  const points=values.map((p,i)=>({x:p.generation,y:value(p),d:p.donnes,ci:wins?null:p.ic_points,
+    avg:mean(values.slice(Math.max(0,i-smooth+1),i+1))}));
+  lineChart($("graph"),points,null,format);
+  $("legend").innerHTML=`<span class="key"><i></i>Moyenne mobile · ${smooth} G</span><span class="key"><i class="raw"></i>Mesure par génération</span><span title="Variation descriptive sur les mêmes distributions.">Tendance indicative</span>`;
+}
+
+function portrait(king){
+  const ink="#212047", accent=king?"#ffc651":"#58e5cf", suit=king?"♠":"♥";
+  return `<svg class="portrait" aria-hidden="true" viewBox="0 0 92 112">
+    <rect x="1" y="1" width="90" height="110" rx="10" fill="#fffaf0" stroke="${accent}" stroke-width="2"/>
+    <g fill="${king?ink:'#e74660'}" font-size="17" font-weight="900" text-anchor="middle">
+      <text x="13" y="20">${king?"R":"V"}</text><text x="13" y="36">${suit}</text>
+      <text x="79" y="102">${suit}</text></g>
+    <g transform="${king?'':'translate(92 0) scale(-1 1)'}">
+      <path fill="${ink}" d="M20 101Q19 78 36 75Q17 73 27 53Q20 27 48 27Q73 28 69 54Q79 68 62 76Q73 84 72 101Z"/>
+      <path fill="${accent}" d="M24 98Q22 77 47 78Q71 77 69 98Z"/>
+      <path fill="#8c6cf3" d="M28 84L37 79L57 98H45Z"/>
+      <path fill="#ffcc9a" d="M33 47Q50 47 55 37L65 47V60Q65 76 50 76Q32 76 33 47"/>
+      <circle cx="55" cy="53" r="2.7" fill="${ink}"/><path d="M50 47L59 45M54 66Q58 68 62 63" stroke="${ink}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      ${king?`<path fill="${ink}" d="M32 50Q39 69 51 63L62 64Q71 76 49 90Q22 73 32 50"/>
+        <path fill="#fff1d3" d="M37 61Q48 64 55 58Q63 55 72 63Q65 69 57 64Q45 72 37 61"/>
+        <path fill="${accent}" stroke="${ink}" stroke-width="2" d="M29 39L22 17L38 26L47 10L56 26L72 17L66 39Z"/>
+        <path fill="#df405b" d="M47 23L52 30L47 36L42 30Z"/>`:
+        `<path fill="#7960dd" d="M23 37Q24 10 61 25L77 38H46Q24 57 23 37"/>
+        <path fill="${accent}" stroke="${ink}" stroke-width="2" d="M29 36L67 30L73 39L29 45Z"/>
+        <path fill="#ff637a" d="M36 35Q10 23 28 7Q41 11 36 35"/>`}
+    </g></svg>`;
 }
 function drawDuel(profile){
-  const entries=D.results.filter(r=>r.profil===profile && r.contre==="gen-000000.pt" && r.generation>0 && /^(gen-\d+|last)\.pt$/.test(r.modele));
-  const d=entries.find(r=>r.unite===duelUnit)||entries[0];
-  const head='<div class="cap">Duel contre l’IA de départ</div>';
+  const matches=D.gates.filter(r=>r.profil===profile&&r.rencontres&&r.rival!=null);
+  const latest=matches.at(-1), crown=matches.filter(r=>r.promotion).at(-1);
+  const d=promotion&&crown?crown:latest;
   if(!d){
-    const best=D.gates.filter(g=>g.promotion).at(-1);
-    const text=best?`La génération ${best.generation} a remporté la dernière promotion. Elle sert maintenant de référence pour les suivantes.`:"Le modèle de départ sert de référence jusqu’à ce qu’une génération le dépasse.";
-    $("duel").innerHTML=head+`<h2>Champion actuel · G${D.best}</h2><div class="blank"><span>♛</span><p>${text}</p></div><p class="score">Pour mesurer le duel direct, lancez EVALUER.bat.</p>`;
+    $("duel").innerHTML='<div class="cap">Duel de sélection</div>'+cover("Champion · G"+D.best,"Le prochain duel de cette variante s’affichera ici.");
     return;
   }
-  const full=d.unite==="partie",lost=d.rencontres-d.victoires-d.nuls;
-  const choice=entries.some(r=>r.unite!==d.unite)?`<div class="toggle"><button data-duel="partie" aria-pressed="${full}">Parties</button><button data-duel="donne" aria-pressed="${!full}">Donnes</button></div>`:"";
-  $("duel").innerHTML=head+`<div class="row switchrow"><h2>G${d.generation} contre G0</h2>${choice}</div>
-    <p>${fmt(d.rencontres)} ${full?"parties complètes":"donnes seules"} · ${label(profile)}</p>
-    <div class="pair"><svg class="donut" role="img" aria-label="${pct(d.taux_victoire)} de victoires" viewBox="0 0 140 140">
-      <circle cx="70" cy="70" r="60" stroke="#699487" stroke-width="11" fill="none"/>
-      <circle cx="70" cy="70" r="60" stroke="#ffd380" stroke-width="11" fill="none" transform="rotate(-90 70 70)" pathLength="100" stroke-dasharray="${d.taux_victoire*100} 100"/>
-      <text x="70" y="70" text-anchor="middle" fill="white" font-size="26" font-weight="700">${pct(d.taux_victoire)}</text>
-      <text x="70" y="89" text-anchor="middle" fill="#c9e3d8" font-size="13">de victoires</text></svg>
-      <div class="wins"><div><i></i>Victoires <b>${fmt(d.victoires)}</b></div><div><i class="lost"></i>Défaites <b>${fmt(lost)}</b></div><div><i class="tie"></i>Nuls <b>${fmt(d.nuls)}</b></div></div></div>
-    <div class="score"><b>${sign(d.ecart)} pts</b> par ${full?"partie":"donne"}</div><div class="note">Écart moyen · IC 95 % ${interval(d.ic_points)}</div>
-    <div class="note">${d.generation===D.generation?"Dernière génération testée":"Dernier duel à G"+d.generation+" · Réseau seul"}</div>`;
+  const lost=d.rencontres-d.victoires-(d.nuls||0);
+  const flip=crown&&crown!==latest?`<button class="rewind" data-fight>${promotion?"Dernier duel ↗":"Dernière promotion ↗"}</button>`:"";
+  const card=(king,g,w)=>`<div class="fighter">${portrait(king)}<b>G${g}</b><span>${king?"Champion":"Challenger"} · ${fmt(w)} V</span></div>`;
+  $("duel").innerHTML=`<div class="row"><div class="cap">${promotion&&crown?"Prise du titre":"Dernier duel"}</div>${flip}</div>
+    <div class="fight">${card(true,d.rival,lost)}<i>VS</i>${card(false,d.generation,d.victoires)}</div>
+    <div class="battlebar" aria-label="Victoires du champion et du challenger"><div style="width:${100*lost/d.rencontres}%"></div><div style="width:${100*d.victoires/d.rencontres}%"></div></div>
+    <h2>G${d.meilleur} ${d.promotion?"prend la couronne":"garde la couronne"}</h2>
+    <p>${fmt(d.rencontres)} donnes${d.nuls?" · "+fmt(d.nuls)+" nulles":""} · ${sign(d.ecart)} pts pour G${d.generation} par donne</p>
+    <div class="note">IC 95 % ${interval(d.ic_points)}${d.ic_points&&d.ic_points[0]<=0&&d.ic_points[1]>=0?" · Avantage non confirmé":""}</div>`;
 }
+
 function drawRanks(track){
-  const points=track?.points||[];
+  const points=(track?.points||[]).filter(p=>p.generation>0);
   $("ranks").hidden=!points.length;
+  const hall=D.gates.filter(d=>d.promotion).slice(-5).reverse();
+  const last=D.external?.[0];
+  $("podium").hidden=!hall.length&&!last;
+  $("podium").innerHTML=(hall.length?`<div class="hall"><b>♛ &nbsp; Derniers champions</b>${hall.map(h=>`<span>G${h.generation}</span>`).join("")}</div>`:"")+
+    (last?`<button class="versus" data-view="resultats">Dernier test · Stammtisch &nbsp; <b>${fmt(last.victoires)}/${fmt(last.rencontres)}</b> ↗</button>`:"");
   if(!points.length)return;
   const rows=points.slice(expand?0:-5).reverse().map(p=>[
     `<b>G${p.generation}</b>${D.best===p.generation?'<span class="tag">Champion</span>':""}`,fmt(p.donnes),pct(p.taux_victoire),
-    score(p.ecart),score(p.gain_initial),interval(p.ic_gain)
+    score(p.ecart),interval(p.ic_points),...(expand?[score(p.gain_initial),interval(p.ic_gain)]:[])
   ]);
-  $("ranks").innerHTML=`<div class="row"><h2>Générations</h2>${points.length>5?`<button id="showAll" class="link">${expand?"Voir les 5 dernières":"Voir les "+points.length+" générations"} ↓</button>`:""}</div>`+
-    table(["Génération","Donnes jouées","Victoires","Écart au bot","Gain sur G0","IC 95 % du gain"],rows)+
-    '<p>Le gain compare les deux réseaux face au même bot. Si l’intervalle à 95 % contient zéro, le sens du progrès reste incertain. Le champion est sélectionné séparément par duel.</p>';
+  $("ranks").innerHTML=`<div class="row"><h2>Face au ${label(track.contre).toLowerCase()}</h2><button id="showAll" class="link">${expand?"Réduire ↑":"Historique et gain sur G0 ↓"}</button></div>`+
+    table(["Génération","Donnes jouées","Victoires","Points par donne","IC 95 % · points",...(expand?["Gain sur G0","IC 95 % du gain"]:[])],rows)+
+    (expand?'<p>Jusqu’à 1 500 mesures récentes. Le gain sur G0 compare deux réseaux face au même bot. Un intervalle contenant zéro laisse le sens du progrès incertain.</p>':"");
+}
+
+function drawExternal(){
+  const rows=(D.external||[]).map(r=>[
+    `G${r.generation} · ${safe(r.version)} · ${fmt(r.tirages)} tirages`,safe(r.adversaire),
+    `${fmt(r.victoires)} / ${fmt(r.rencontres)}`,pct(r.taux_victoire),score(r.ecart),interval(r.ic_points),
+    `${fmt(r.nous_secondes_par_donne,2)} / ${fmt(r.stamm_secondes_par_donne,2)} s`,new Date(r.date).toLocaleDateString("fr-CH")
+  ]);
+  $("stamm").hidden=!rows.length;
+  $("stamm").innerHTML='<h2>Défi Stammtisch</h2><p>Mode simple de Stammtisch · Deux positions par distribution, sans annonces ni stöck. Temps mesuré par équipe et par donne.</p>'+
+    table(["Notre IA","Adversaire","Gagnées","Victoires","Pts / donne","IC 95 % · pts","Nous / eux","Date"],rows);
 }
 function drawEvals(){
+  drawExternal();
   options("evalProfil",[...new Set(D.results.map(r=>r.profil))],true);
   const sel=$("evalProfil").value, u=$("evalUnit").value;
   const rows=D.results.filter(r=>(!sel||r.profil===sel)&&(!u||r.unite===u)).map(r=>[
@@ -196,6 +245,11 @@ function drawDetails(){
 }
 function render(){
   counters();
+  const h=D.hardware||{}, parts=[];
+  if (Number.isFinite(h.cpu)) parts.push("CPU "+h.cpu+" %");
+  if (Number.isFinite(h.gpu)) parts.push("GPU 0 "+h.gpu+" %","VRAM "+fmt(h.used)+" / "+fmt(h.capacity)+" Mio");
+  $("materiel").hidden=!parts.length;
+  $("materiel").textContent="Ensemble du PC · "+parts.join("   /   ");
   options("profil",Object.keys(D.curves));
   $("profilLabel").hidden=view!=="niveau"||!Object.keys(D.curves).length;
   if(view==="niveau"){
@@ -206,22 +260,23 @@ function render(){
 function choose(name){
   view=name;
   document.querySelectorAll(".screen").forEach(e=>e.hidden=e.id!==view);
-  document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===view));
-  $("title").textContent=({niveau:"Progression de l’IA",resultats:"Évaluations",details:"Entraînement"})[name];
+  document.querySelectorAll("nav [data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===view));
+  $("title").textContent=({niveau:"L’arène du Jass",resultats:"Évaluations",details:"Entraînement"})[name];
   render();
 }
 document.addEventListener("click",e=>{
   const b=e.target.closest("button");if(!b)return;
-  if(b.dataset.view)choose(b.dataset.view);
+  if(b.dataset.view){choose(b.dataset.view);window.scrollTo(0,0)}
   if(b.dataset.unit){
     unit=b.dataset.unit;
     document.querySelectorAll("[data-unit]").forEach(t=>t.setAttribute("aria-pressed",t===b));
     drawTrend(D.curves[$("profil").value]);
   }
-  if(b.dataset.duel){duelUnit=b.dataset.duel;drawDuel($("profil").value)}
+  if(b.hasAttribute("data-fight")){promotion=!promotion;drawDuel($("profil").value)}
   if(b.id==="showAll"){expand=!expand;drawRanks(D.curves[$("profil").value])}
 });
-$("profil").onchange=render;
+$("profil").onchange=()=>{promotion=false;render()};
+$("window").onchange=()=>drawTrend(D.curves[$("profil").value]);
 $("evalProfil").onchange=$("evalUnit").onchange=drawEvals;
 let resize;
 window.addEventListener("resize",()=>{clearTimeout(resize);resize=setTimeout(render,80)});

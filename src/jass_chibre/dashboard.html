@@ -2,12 +2,12 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Suivi de l’IA · Jass</title><link rel="icon" href="data:,"><style>/*STYLE*/</style>
+<title>Jass · L’arène</title><link rel="icon" href="data:,"><style>/*STYLE*/</style>
 </head>
 <body>
 <header>
   <div class="shell top">
-    <div class="identity"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect fill="#cd343c" width="30" height="30" rx="7"/><path fill="white" d="M12 6h6v6h6v6h-6v6h-6v-6H6v-6h6z"/></svg><b>Jass</b><span>Chibre romand</span></div>
+    <div class="identity"><svg width="42" height="44" viewBox="0 0 42 44" aria-hidden="true"><rect fill="#8e82ff" x="5" y="6" width="26" height="34" rx="5" transform="rotate(-17 18 23)"/><g transform="rotate(10 24 22)"><rect fill="#ff5368" stroke="#181830" stroke-width="2" x="11" y="3" width="28" height="36" rx="5"/><path fill="white" d="M22 12h6v6h6v6h-6v6h-6v-6h-6v-6h6z"/></g></svg><b>Jass</b><span>Chibre romand</span></div>
     <nav aria-label="Affichage">
       <button data-view="niveau" aria-pressed="true">Progression</button>
       <button data-view="resultats" aria-pressed="false">Évaluations</button>
@@ -18,7 +18,7 @@
 </header>
 <main class="shell">
   <div class="headline">
-    <div><div class="overline" id="serie">Suivi de l’IA</div><h1 id="title">Progression de l’IA</h1></div>
+    <div><div class="overline" id="serie">Suivi de l’IA</div><h1 id="title">L’arène du Jass</h1></div>
     <div class="right"><label id="profilLabel" class="filter">Variante <select id="profil" aria-label="Variante de la courbe"></select></label>
     <span id="saved"></span></div>
     <button id="stop" hidden>Sauvegarder et arrêter</button>
@@ -29,8 +29,9 @@
     <div class="focus">
       <article class="box trend">
         <div class="row switchrow">
-          <h2 id="curveTitle">Face au bot de référence</h2>
-          <div class="toggle" id="units"><button data-unit="points" aria-pressed="true">Points</button><button data-unit="wins" aria-pressed="false">Victoires</button></div>
+          <h2 id="curveTitle">Forme récente</h2>
+          <div class="filters" id="units"><div class="toggle"><button data-unit="points" aria-pressed="true">Points</button><button data-unit="wins" aria-pressed="false">Victoires</button></div>
+          <select id="window" aria-label="Période de la courbe"><option value="20">20 générations</option><option value="100" selected>100 générations</option><option value="500">500 générations</option><option value="1500">1 500 générations</option></select></div>
         </div>
         <div id="summary"></div>
         <div class="graph" id="graph"></div>
@@ -38,9 +39,11 @@
       </article>
       <article class="box duel" id="duel"></article>
     </div>
+    <div class="podium" id="podium" hidden></div>
     <article class="box ranks" id="ranks"></article>
   </section>
   <section id="resultats" class="screen" hidden>
+    <article class="box" id="stamm" hidden></article>
     <article class="box"><div class="row switchrow"><h2>Comparaisons à mains égales</h2><div class="filters">
     <select id="evalProfil" aria-label="Filtrer les évaluations par variante"></select>
     <select id="evalUnit" aria-label="Type de rencontre"><option value="">Toutes les rencontres</option><option value="partie">Parties complètes</option><option value="donne">Donnes seules</option></select></div></div>
@@ -50,6 +53,7 @@
   <section id="details" class="screen" hidden>
     <article class="box"><h2>Mesures d’entraînement</h2><p id="intro"></p><div id="charts"></div></article>
   </section>
+  <div id="materiel" hidden></div>
   <footer><span id="clock"></span><span id="footer">Les mesures restent sur ce PC.</span></footer>
   <noscript><!--SOMMAIRE--> · Activez JavaScript pour afficher les courbes.</noscript>
 </main>

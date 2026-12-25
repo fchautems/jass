@@ -10,6 +10,20 @@ from jass_chibre.records import records
 from jass_chibre.webapp import WebSession, render_page
 
 
+def test_generation_menu(tmp_path):
+    run = Run(tmp_path, device="cpu", hidden=32)
+    for i in range(10):
+        run.export(f"gen-{i:06}.pt")
+    session = WebSession(folder=tmp_path)
+    session.configure({"partenaire": ["generation"], "partenaire_gen": ["3"]})
+    assert session.partner == "gen-000003.pt" and session.partner in session.menu()
+    assert "gen-000001.pt" not in session.menu() and "gen-000009.pt" in session.menu()
+    with pytest.raises(ValueError):
+        session.configure({"partenaire": ["generation"], "partenaire_gen": ["-1"]})
+    with pytest.raises(ValueError):
+        session.configure({"v2": ["123"]})
+
+
 def test_full_game_models_and_replay(tmp_path):
     run = Run(tmp_path, device="cpu", hidden=32)
     run.export("partenaire.pt")

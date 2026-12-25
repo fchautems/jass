@@ -64,6 +64,8 @@ class WebSession:
     rng: random.Random = field(default_factory=random.Random)
     speed: int = 850
     endgame: int = 12
+    search_v2: int = 0
+    model_menu: tuple[str, ...] | None = None
     record: bool = False
     journal: Path = Path("donnees/table.jsonl")
     match: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -71,6 +73,17 @@ class WebSession:
 
     def models(self):
         return {p.name: p for p in sorted(self.folder.glob("*.pt")) if p.is_file() and not p.is_symlink()}
+
+    def menu(self):
+        if self.model_menu is None:
+            self._menu_from(self.models())
+        return self.model_menu
+
+    def _menu_from(self, available):
+        # Une page par coup. Ne pas y répéter deux fois les milliers de générations.
+        gens = [n for n in available if n.startswith("gen-") and n[4:-3].isdigit()]
+        hidden = set(gens[1:-5]) - {self.partner, self.rivals}
+        self.model_menu = tuple(n for n in available if n not in hidden)
 
     def configure(self, query):
         def get(field, fallback):
@@ -92,8 +105,24 @@ class WebSession:
         endgame = int(get("fin", "12"))
         if endgame not in (0, 12, 32):
             raise ValueError("Profondeur de recherche invalide")
-        partner = get("partenaire", "heuristique")
-        rivals = get("adversaires", "heuristique")
+        search_v2 = int(get("v2", "0"))
+        if search_v2 not in (0, 4, 12, 20, 32):
+            raise ValueError("Budget de recherche V2 invalide")
+        if search_v2:
+            from .native import library
+            if library() is None:
+                raise ValueError("Lancer COMPILER_V2.bat avant de choisir la recherche V2.")
+        def player(field):
+            value = get(field, "heuristique")
+            if value != "generation":
+                return value
+            number = int(get(field + "_gen", "-1"))
+            if number < 0:
+                raise ValueError("Préciser le numéro de génération")
+            return f"gen-{number:06d}.pt"
+
+        partner = player("partenaire")
+        rivals = player("adversaires")
         available = self.models()
         policies = {}
         for name in {partner, rivals}:
@@ -102,10 +131,15 @@ class WebSession:
                     raise ValueError("Modèle introuvable")
                 from .network import NeuralPlayer
                 policies[name] = NeuralPlayer(available[name])
+                if search_v2 and AUXILIARY.is_file():
+                    from .teacher import attach
+                    attach(policies[name].model, AUXILIARY)
         self.game = GameState(opts)
         self.profile, self.speed, self.record = key, speed, "collecte" in query
         self.endgame = endgame
+        self.search_v2 = search_v2
         self.partner, self.rivals, self.policies = partner, rivals, policies
+        self._menu_from(available)
         self.number, self.match = 0, uuid.uuid4().hex
         self.new_deal()
 
@@ -114,6 +148,9 @@ class WebSession:
         view = self.deal.view_for(seat, self.game.score_tuple())
         if name in BOT_NAMES:
             return bot_action(view, name, self.rng)
+        if self.search_v2:
+            from .search import choose
+            return choose(view, self.policies[name], self.search_v2)
         from .endgame import improve
         return improve(view, self.policies[name](view), self.endgame)
 
@@ -337,6 +374,7 @@ class JassRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+AUXILIARY = Path(__file__).resolve().parents[2] / ".local" / "v2-aux" / "auxiliaire.pt"
 BOT_LABELS = {"heuristique": "Heuristique", "aleatoire": "Aléatoire", "simple": "Simple",
               "best.pt": "Meilleur réseau", "last.pt": "Réseau actuel",
               "imitation-best.pt": "Meilleure imitation", "imitation.pt": "Dernière imitation"}
@@ -352,14 +390,20 @@ def _select(name, title, choices, current):
 
 def _settings(session):
     opts = session.game.options
-    choices = {name: BOT_LABELS.get(name, name) for name in (*BOT_NAMES, *session.models())}
+    choices = {name: BOT_LABELS.get(name, name) for name in (*BOT_NAMES, *session.menu())}
+    choices["generation"] = "Autre génération par numéro…"
     controls = [
         _select("profil", "Variante", PROFILE_LABELS, session.profile),
         f'<label>Objectif <input name="objectif" min="1" max="100000" type="number" placeholder="{opts.target_score}"></label>',
         _select("partenaire", "Partenaire", choices, session.partner),
+        '<label hidden>Génération partenaire<input name="partenaire_gen" type="number" min="0"></label>',
         _select("adversaires", "Adversaires", choices, session.rivals),
+        '<label hidden>Génération adverse<input name="adversaires_gen" type="number" min="0"></label>',
         _select("vitesse", "Rythme des coups", {125: "Express", 450: "Rapide", 850: "Normal", 1500: "Lent"}, session.speed),
-        _select("fin", "Réseaux · trois derniers plis", {0: "Réseau seul", 12: "Recherche · 12 tirages",
+        _select("v2", "Réseaux · réflexion", {0: "V1 · réglage ci-dessous", 4: "V2 · rapide (4 tirages)",
+                 12: "V2 · normal (12 tirages)", 20: "V2 · approfondi (20 tirages)",
+                 32: "V2 · long (32 tirages)"}, session.search_v2),
+        _select("fin", "V1 uniquement · trois derniers plis", {0: "Réseau seul", 12: "Recherche · 12 tirages",
                                                       32: "Recherche · 32 tirages"}, session.endgame),
     ]
     toggles = {"chibre": "Chibre", "announcements": "Annonces", "stoeck": "Stöck", "cut_with_suit": "Coupe avec la couleur",
@@ -388,6 +432,16 @@ def _settings(session):
     const presets={json.dumps(presets)};
     const form=document.querySelector('#settings form');
     const fields=form.elements;
+    for(const key of ['partenaire','adversaires']) {{
+      const number=fields[key+'_gen'];
+      fields[key].onchange=()=>{{
+        number.required=fields[key].value==='generation';
+        number.disabled=!number.required;
+        number.parentElement.style.display=number.required?'grid':'none';
+        number.parentElement.hidden=!number.required;
+      }};
+      fields[key].onchange();
+    }}
     fields.profil.onchange=()=>{{
       const p=presets[fields.profil.value];
       fields.objectif.value=''; fields.objectif.placeholder=p.target_score;
@@ -606,9 +660,11 @@ def _parse_card(value: str) -> Card | None:
 def run(host: str = "127.0.0.1", port: int = 8000, browser=False, folder=Path("runs/principal")) -> None:
     session = WebSession(folder=Path(folder))
     available = session.models()
-    best = next((name for name in ("last.pt", "best.pt", "imitation-best.pt") if name in available), "heuristique")
+    best = next((name for name in ("best.pt", "last.pt", "imitation-best.pt") if name in available), "heuristique")
     try:
-        session.configure({"partenaire": [best], "adversaires": [best]})
+        from .native import library
+        session.configure({"partenaire": [best], "adversaires": [best],
+                           "v2": ["12" if best in available and library() is not None else "0"]})
     except (ValueError, RuntimeError, OSError, ImportError) as exc:
         print(f"Modèle non chargé ({exc}). Table avec les bots heuristiques.")
         session.configure({})

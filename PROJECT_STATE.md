@@ -70,3 +70,7 @@ Branche `codex/ia-chibre-romand` issue de `10123c5` (main synchronisée), 24 dé
 
 ## V2 — branche codex/jass-v2
 Voir [V2.md](V2.md) pour la reprise, les mesures et les limites.
+
+## 25 décembre 2026 · V2 sur codex/jass-v2
+
+Voir [V2.md](V2.md) pour les huit étapes, les mesures et les commandes. V1 be43c93 archivée localement, série principale intacte à G9394 et champion G9368. Reprise PPO validée dans une copie. Le suivi et le jeu utilisent les lanceurs habituels. Noyau C++ recompilable via COMPILER_V2.bat. Essais face à Stammtisch encore inconclusifs. Les anciens résultats contre G0 restent dans l'historique.

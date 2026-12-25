@@ -8,6 +8,28 @@ from jass_chibre.dashboard import _curves, snapshot, stop_request
 from jass_chibre.evaluation import progress
 
 
+def test_current_duels_and_external_reports(tmp_path, monkeypatch):
+    from jass_chibre import dashboard
+    monkeypatch.setattr(dashboard, "REPORTS", tmp_path / "bilans")
+    dashboard.REPORTS.mkdir()
+    (dashboard.REPORTS / "broken.json").write_text("{")
+    for folder in (tmp_path, tmp_path / "other"):
+        data = {"modele": str(folder / "gen-000038.pt"), "rencontres": 192}
+        (dashboard.REPORTS / (folder.name + ".json")).write_text(json.dumps(data))
+    gates = [
+        dict(generation=37, meilleur=25, promotion=False),
+        dict(generation=38, meilleur=38, promotion=True),
+        dict(generation=39, meilleur=38, promotion=False),
+    ]
+    log = "".join(json.dumps(dict(type="selection", rencontres=192, **g)) + "\n" for g in gates)
+    (tmp_path / "mesures.jsonl").write_text(log)
+    s = snapshot(tmp_path)
+    assert s["best"] == 38 and s["generation"] == 39
+    assert [g["rival"] for g in s["gates"]] == [25, 25, 38]
+    assert s["external"] == [{"generation": 38, "rencontres": 192}]
+    assert dashboard._duels([gates[1]])[0]["rival"] is None
+
+
 def test_comparable_measurements_and_deltas():
     delta = progress([8, 12, 13], [5, 9, 10])
     assert delta == {"gain_initial": 3, "ic_gain": [3, 3]}

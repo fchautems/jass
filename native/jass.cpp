@@ -144,8 +144,46 @@ struct Position {
     }
 };
 
-static int solve(const Position& p,const Rules& r,int alpha,int beta){
+// Entre deux plis, la répartition racine fixe le propriétaire de chaque
+// carte restante. Ne jamais réutiliser ce cache pour un autre tirage.
+struct Cache {
+    struct Entry {
+        Mask key;
+        unsigned epoch;
+        int lo,hi;
+    };
+    Entry entries[4096]{};
+    unsigned epoch=0;
+    void start(){
+        if(!++epoch){
+            for(auto& e:entries) e.epoch=0;
+            ++epoch;
+        }
+    }
+};
+
+static int solve(const Position& p,const Rules& r,int alpha,int beta,Cache& cache){
     if(!p.remaining) return 0;
+    if(p.remaining+p.table.n==4){
+        Position next=p;
+        int result=0;
+        while(next.remaining) result=next.play(std::countr_zero(next.h[next.player]),r);
+        return result;
+    }
+    Cache::Entry* slot=nullptr;
+    Mask key=0;
+    if(!p.table.n){
+        Mask cards=p.h[0]|p.h[1]|p.h[2]|p.h[3];
+        key=(cards<<4)|(p.player<<2)|(p.sweep+1);
+        slot=&cache.entries[(key*0x9e3779b97f4a7c15ULL)>>52];
+        if(slot->epoch==cache.epoch && slot->key==key){
+            if(slot->lo==slot->hi || slot->lo>=beta) return slot->lo;
+            if(slot->hi<=alpha) return slot->hi;
+            alpha=std::max(alpha,slot->lo);
+            beta=std::min(beta,slot->hi);
+        }
+    }
+    const int low=alpha,high=beta;
     bool maximize=p.player%2==0;
     int best=maximize?-1000000:1000000;
     Mask legal=p.table.legal(p.h[p.player],r);
@@ -154,10 +192,16 @@ static int solve(const Position& p,const Rules& r,int alpha,int beta){
         legal&=legal-1;
         Position next=p;
         int gain=next.play(c,r);
-        int value=gain+solve(next,r,alpha-gain,beta-gain);
+        int value=gain+solve(next,r,alpha-gain,beta-gain,cache);
         if(maximize){ best=std::max(best,value); alpha=std::max(alpha,best); }
         else { best=std::min(best,value); beta=std::min(beta,best); }
         if(alpha>=beta) break;
+    }
+    if(slot){
+        if(slot->epoch!=cache.epoch || slot->key!=key)
+            *slot={key,cache.epoch,-1000000,1000000};
+        if(best>low) slot->lo=best;
+        if(best<high) slot->hi=best;
     }
     return best;
 }
@@ -178,6 +222,8 @@ API void solve_v2(const Mask* hands,const int* args,int* result,int n,int thread
         p.sweep=a[5];
         for(int j=0;j<a[6];++j) p.table.add(a[7+j],(p.player+a[6]-j)%4,r);
         int gain=a[10]<0?0:p.play(a[10],r);
-        result[i]=gain+solve(p,r,-1000000,1000000);
+        static thread_local Cache cache;
+        cache.start();
+        result[i]=gain+solve(p,r,-1000000,1000000,cache);
     }
 }

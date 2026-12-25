@@ -22,6 +22,7 @@ from .options import PROFILES
 LIMITS = {"rl": 400, "imitation": 120, "selection": 250, "evaluation": 300, "repere": 1500,
           "test": 2, "corpus": 1, "sauvegarde": 1}
 ASSETS = Path(__file__).parent
+REPORTS = ASSETS.parents[1] / ".local" / "stamm" / "bilans"
 
 
 class Journal:
@@ -131,6 +132,38 @@ def _matches(records):
     return result
 
 
+def _duels(records):
+    rows = []
+    previous = None
+    for raw in records:
+        row = _subset(raw, "generation donnes meilleur promotion ecart profil taux_victoire "
+                           "victoires rencontres nuls ic_points paires")
+        # Le champ meilleur est enregistré APRÈS la promotion.
+        row["rival"] = previous if row.get("promotion") else row.get("meilleur")
+        if row.get("generation") == 1 and row["rival"] is None:
+            row["rival"] = 0
+        previous = row.get("meilleur")
+        rows.append(row)
+    return rows
+
+
+def _external(folder):
+    results = []
+    for path in REPORTS.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf8"))
+            model = Path(data["modele"])
+            if model.parent != folder or not re.fullmatch(r"gen-\d+\.pt", model.name):
+                continue
+            results.append(dict(_subset(data, "adversaire tirages rencontres victoires nuls taux_victoire "
+                                             "ecart ic_points ic_score nous_secondes_par_donne "
+                                             "stamm_secondes_par_donne date version"),
+                                generation=int(model.stem[4:])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(results, key=lambda row: row.get("date", ""), reverse=True)
+
+
 def _session(folder):
     try:
         status = json.loads((folder / ".suivi.json").read_text(encoding="utf-8"))
@@ -180,6 +213,7 @@ def _task(session, last):
 
 
 def snapshot(folder):
+    from .hardware import hardware
     folder = Path(folder).resolve()
     records = _journal(folder).read(folder / "mesures.jsonl")
     rl = records["rl"]
@@ -198,12 +232,13 @@ def snapshot(folder):
     token = session.get("session") if active and session.get("etat") == "actif" else None
     return {
         "name": folder.name, "running": active, "saved": saved, "session": token,
+        "hardware": hardware(),
         "stopping": bool(token and (folder / (".arret-" + token)).exists()),
         "status": session.get("etat"), "task": _task(session, last) if token else None,
         "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s"),
         "generation": generation, "best": (records["selection"] or [{}])[-1].get("meilleur", 0),
         "curves": _curves(records["repere"]), "results": _matches(records["evaluation"]),
-        "gates": [_subset(row, "generation donnes meilleur promotion ecart profil") for row in records["selection"]],
+        "gates": _duels(records["selection"]), "external": _external(folder),
         "training": [_subset(row, "donnes donnes_s entropie valeur") for row in rl],
         "imitation": [_subset(row, "epoque validation exemples") for row in imitation],
         "sources": (records["corpus"] or [{}])[-1].get("sources", {}),
@@ -259,7 +294,7 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(folder, port=8001, browser=True, automatic=False):
-    identity = hashlib.sha256(str(Path(folder).resolve()).encode()).hexdigest()
+    identity = hashlib.sha256(("v2:" + str(Path(folder).resolve())).encode()).hexdigest()
     last_view = 0
 
     class Handler(BaseHTTPRequestHandler):
