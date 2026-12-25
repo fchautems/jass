@@ -120,3 +120,64 @@ API void replay_v2(const Mask* input,Mask* output,int n) {
     #pragma omp parallel for schedule(static) if(n>64)
     for(int i=0;i<n;++i) replay(input+48*i,output+62*i);
 }
+
+// Alpha-bêta à information complète pour une répartition tirée.
+// La valeur est toujours exprimée pour les sièges pairs, hors points déjà acquis.
+struct Position {
+    Mask h[4];
+    Trick table;
+    int player, sweep, remaining;
+    int play(int c,const Rules& rules){
+        h[player]^=bit(c);
+        --remaining;
+        table.add(c,player,rules);
+        player=(player+3)%4;
+        if(table.n!=4) return 0;
+        player=table.winner;
+        int team=player%2;
+        if(sweep==2) sweep=team;
+        if(sweep!=team) sweep=-1;
+        int score=table.pts;
+        if(!remaining) score+=5+(sweep>=0?rules.match:0);
+        table={};
+        return team?-score:score;
+    }
+};
+
+static int solve(const Position& p,const Rules& r,int alpha,int beta){
+    if(!p.remaining) return 0;
+    bool maximize=p.player%2==0;
+    int best=maximize?-1000000:1000000;
+    Mask legal=p.table.legal(p.h[p.player],r);
+    while(legal){
+        int c=std::countr_zero(legal);
+        legal&=legal-1;
+        Position next=p;
+        int gain=next.play(c,r);
+        int value=gain+solve(next,r,alpha-gain,beta-gain);
+        if(maximize){ best=std::max(best,value); alpha=std::max(alpha,best); }
+        else { best=std::min(best,value); beta=std::min(beta,best); }
+        if(alpha>=beta) break;
+    }
+    return best;
+}
+
+// Une ligne par simulation. Le préfixe de pli est déjà absent des mains.
+// action = -1 demande la valeur optimale, sinon impose le coup racine.
+API void solve_v2(const Mask* hands,const int* args,int* result,int n,int threads){
+    #pragma omp parallel for schedule(dynamic,4) num_threads(threads) if(n>=8)
+    for(int i=0;i<n;++i){
+        const int* a=args+11*i;
+        Rules r{a[0],a[1],a[2],a[3]};
+        Position p{};
+        for(int j=0;j<4;++j){
+            p.h[j]=hands[4*i+j];
+            p.remaining+=std::popcount(p.h[j]);
+        }
+        p.player=a[4];
+        p.sweep=a[5];
+        for(int j=0;j<a[6];++j) p.table.add(a[7+j],(p.player+a[6]-j)%4,r);
+        int gain=a[10]<0?0:p.play(a[10],r);
+        result[i]=gain+solve(p,r,-1000000,1000000);
+    }
+}
