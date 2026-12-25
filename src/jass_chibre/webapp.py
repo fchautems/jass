@@ -131,9 +131,12 @@ class WebSession:
                     raise ValueError("Modèle introuvable")
                 from .network import NeuralPlayer
                 policies[name] = NeuralPlayer(available[name])
-                if search_v2 and AUXILIARY.is_file():
-                    from .teacher import attach
-                    attach(policies[name].model, AUXILIARY)
+                if search_v2:
+                    from .teacher import attach, auxiliary_path
+                    model = policies[name].model
+                    aux = auxiliary_path(self.folder, model.snapshot["generation"])
+                    if aux:
+                        attach(model, aux)
         self.game = GameState(opts)
         self.profile, self.speed, self.record = key, speed, "collecte" in query
         self.endgame = endgame
@@ -374,7 +377,6 @@ class JassRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-AUXILIARY = Path(__file__).resolve().parents[2] / ".local" / "v2-aux" / "auxiliaire.pt"
 BOT_LABELS = {"heuristique": "Heuristique", "aleatoire": "Aléatoire", "simple": "Simple",
               "best.pt": "Meilleur réseau", "last.pt": "Réseau actuel",
               "imitation-best.pt": "Meilleure imitation", "imitation.pt": "Dernière imitation"}

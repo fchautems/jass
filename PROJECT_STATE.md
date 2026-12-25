@@ -74,3 +74,7 @@ Voir [V2.md](V2.md) pour la reprise, les mesures et les limites.
 ## 25 décembre 2026 · V2 sur codex/jass-v2
 
 Voir [V2.md](V2.md) pour les huit étapes, les mesures et les commandes. V1 be43c93 archivée localement, série principale intacte à G9394 et champion G9368. Reprise PPO validée dans une copie. Le suivi et le jeu utilisent les lanceurs habituels. Noyau C++ recompilable via COMPILER_V2.bat. Essais face à Stammtisch encore inconclusifs. Les anciens résultats contre G0 restent dans l'historique.
+
+## V2.1 · 25 décembre
+
+Voir la section 9 de V2.md. Ajout des lanceurs PERFECTIONNER_V2, EVALUER_V2 et DEFIER_STAMMTISCH. Validation de l'arrêt depuis le navigateur et de la reprise auxiliaire. 88 tests réussis. Le champion reste G9368 et la série principale reste inchangée. L'expérience d'atout moins performante n'est pas utilisée. Une série indépendante de confirmation contre Stammtisch est lancée sur les indices 1000 à 1383 dans .local/stamm/v21-confirmation-{0,1,2}.jsonl.

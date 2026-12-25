@@ -50,6 +50,14 @@ def test_incomplete_log_then_refresh(tmp_path):
     assert snapshot(tmp_path)["last"]["donnes"] == 2
 
 
+def test_possession_open_before_first_timed_batch(tmp_path):
+    from jass_chibre.dashboard import page
+    data = dict(type="possession", etape=3, donnes=576, generation=9, perte=1.01, donnes_s=None)
+    (tmp_path / "mesures.jsonl").write_text((json.dumps(data)+"\n")*2)
+    assert snapshot(tmp_path)["possession"] == [data]
+    assert "576 donnes" in page(tmp_path)
+
+
 def test_stop_session_scoped_and_local(tmp_path):
     run = Run(tmp_path, device="cpu", hidden=32)
     replies = []

@@ -3,12 +3,54 @@ import random
 import numpy as np
 import pytest
 
-from jass_chibre.actions import apply_action, legal_actions
+from jass_chibre.actions import CARD_ID, CARDS, apply_action, legal_actions
 from jass_chibre.endgame import distributions, values
 from jass_chibre.engine import GameState
 from jass_chibre.native import library, mask
 from jass_chibre.options import PROFILES
-from jass_chibre.search import exact, sample
+from jass_chibre.search import allocations, exact, sample
+
+
+def test_allocations_weight_completions_and_impossible_branches():
+    a, b, c = CARDS[:3]
+    allowed = {a: (1, 2), b: (1, 2), c: (2, 3)}
+    weights = np.ones((36, 4))
+    weights[CARD_ID[a], 2] = 4
+    stream = allocations([a, b, c], allowed, [0, 1, 1, 1], random.Random(17), weights)
+    draws = [next(stream) for _ in range(2000)]
+    assert all(sorted(s) == [1, 2, 3] and s[2] == 3 for s in draws)
+    assert 0.76 < sum(s[0] == 2 for s in draws) / len(draws) < 0.84
+    assert not list(allocations([a], allowed, [0, 0, 0, 1], random.Random(1)))
+
+
+def test_forced_distribution_after_a_discard():
+    d = GameState(PROFILES["tournoi"]).start_deal(seed=35)
+    apply_action(d, 40)
+    rng = random.Random(32)
+    for _ in range(20):
+        v = d.view_for(d.actor, (0, 0))
+        apply_action(d, rng.choice(legal_actions(v)))
+    v = d.view_for(d.actor, (0, 0))
+    draws = sample(v, 32)
+    assert len(draws) == 32
+    assert draws == sample(v, 32)
+    from jass_chibre.engine import DealState
+    from jass_chibre.search import unpack
+
+    for w in draws:
+        hands = {i: unpack(h) for i, h in enumerate(w)}
+        for t in v.history:
+            for player, card in t.plays:
+                hands[player].append(card)
+        game = DealState(hands, v.dealer_starter, chooser=v.dealer_starter, options=v.options)
+        apply_action(game, 40)
+        for t in v.history:
+            for player, card in t.plays:
+                assert game.actor == player
+                apply_action(game, CARD_ID[card])
+        from dataclasses import replace
+
+        assert game.view_for(game.actor, (0, 0)) == replace(v, hand=tuple(unpack(w[v.player])))
 
 
 @pytest.mark.parametrize("name", PROFILES)

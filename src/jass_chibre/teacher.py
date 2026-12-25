@@ -2,8 +2,11 @@
 
 import argparse
 import hashlib
+import os
 import random
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -11,12 +14,27 @@ from torch import nn
 from torch.nn import functional as F
 
 from .actions import CARD_ID, apply_action, legal_actions
+from .checkpoints import Stop, log_event, writer
 from .engine import GameState
 from .features import GLOBAL_WIDTH, SUIT_WIDTH, encode
 from .native import library
 from .network import configure, load_model, predict, save_atomic, tensors, weights
 from .options import PROFILES
 from .search import search
+
+
+def auxiliary_path(folder, generation):
+    """Préférer un auxiliaire validé de la même série et de la même génération."""
+    if generation is not None:
+        path = Path(folder) / "v2" / f"gen-{generation:06d}" / "possession.pt"
+        if path.is_file():
+            return path
+    local = Path(__file__).resolve().parents[2] / ".local"
+    for name in ("v2-possession", "v2-aux"):
+        path = local / name / "auxiliaire.pt"
+        if path.is_file():
+            return path
+    return None
 
 
 class Belief(nn.Module):
@@ -80,7 +98,7 @@ def positions(actor, seed, count, device):
                     apply_action(d, int(a))
 
 
-def train(a):
+def train(a, stop):
     dev = configure(a.device, 2, a.seed)
     teacher = load_model(a.modele, dev)
     belief = Belief().to(dev)
@@ -90,21 +108,36 @@ def train(a):
     directory = a.sortie
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "auxiliaire.pt"
+    best_path = directory / "possession.pt"
     identity = (hashlib.sha256(a.modele.read_bytes()).hexdigest(), a.seed, a.tirages, a.conseils)
     if a.conseils and not library():
         raise RuntimeError("Compiler le moteur natif avant distillation")
-    if path.exists():
-        state = torch.load(path, map_location="cpu", weights_only=True)
+    source = path
+    if not path.exists() and not a.conseils and getattr(a, "active_series", False):
+        prior = Path(__file__).resolve().parents[2] / ".local" / "v2-possession" / "auxiliaire.pt"
+        if prior.exists() and torch.load(prior, map_location="cpu", weights_only=True)["identity"] == identity:
+            source = prior
+    if source.exists():
+        state = torch.load(source, map_location="cpu", weights_only=True)
         if state["identity"] != identity:
             raise ValueError("Source ou paramètres différents, choisir un autre dossier")
         for name, obj in (("belief", belief), ("student", student), ("opt", opt), ("opt2", opt2)):
             obj.load_state_dict(state[name])
         step = state["step"]
         torch.set_rng_state(state["rng"])
+        if source != path:
+            save_atomic(path, state)
+            save_atomic(best_path, {key: state[key] for key in ("identity", "belief", "step", "validation")})
     else:
-        if any(directory.iterdir()):
+        if any(p.name not in (".writer", ".suivi.json", "mesures.jsonl") for p in directory.iterdir()):
             raise ValueError("Dossier non vide")
         step = 0
+    best = float("inf")
+    if best_path.exists():
+        checkpoint = torch.load(best_path, map_location="cpu", weights_only=True)
+        if checkpoint["identity"] != identity:
+            raise ValueError("Auxiliaire non compatible")
+        best = checkpoint["validation"]
     holdout = list(positions(teacher, -abs(a.seed) - 900000000, 96, dev))
 
     def batch(rows):
@@ -117,8 +150,37 @@ def train(a):
     def metric():
         return F.cross_entropy(belief(hx).flatten(0, 1), hy.flatten()).item()
 
-    print("Validation avant", metric(), flush=True)
+    initial = metric()
+    generation = teacher.snapshot.get("generation")
+    info = SimpleNamespace(folder=directory, meta=dict(step=step, deals=192 * step, generation=generation))
+
+    def report(k, validation, speed):
+        info.meta.update(step=k, deals=k * 192)
+        log_event(
+            directory,
+            dict(
+                type="possession",
+                generation=generation,
+                etape=k,
+                donnes=k * 192,
+                device=dev.type,
+                perte=validation,
+                meilleure=min(best, validation),
+                donnes_s=speed,
+            ),
+        )
+
+    print("Validation avant", initial, flush=True)
+    report(step, initial, None)
+    stop.watch(info, "lots", step, a.lots)
+    if os.environ.get("JASS_SUIVI") == "1":
+        from .dashboard import follow
+
+        follow(directory)
     for k in range(step, step + a.lots):
+        if stop and path.exists():
+            break
+        started = time.perf_counter()
         rows = list(positions(teacher, a.seed + k, 192, dev))
         x, m, y = batch(rows)
         for _ in range(3):
@@ -149,6 +211,8 @@ def train(a):
             torch.nn.utils.clip_grad_norm_(student.parameters(), 0.8, error_if_nonfinite=True)
             opt2.step()
         validation = metric()
+        if not np.isfinite(validation):
+            raise RuntimeError("Validation non finie, dernière sauvegarde conservée")
         save_atomic(
             path,
             dict(
@@ -162,15 +226,20 @@ def train(a):
                 validation=validation,
             ),
         )
+        if validation < best:
+            best = validation
+            save_atomic(best_path, dict(identity=identity, step=k + 1, validation=best, belief=belief.state_dict()))
         if a.conseils:
             save_atomic(directory / "candidat.pt", weights(student))
+        report(k + 1, validation, 192 / (time.perf_counter() - started))
         print(k + 1, "validation", validation, "conseils", len(targets), flush=True)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--modele", type=Path, required=True)
-    p.add_argument("--sortie", type=Path, required=True)
+    p.add_argument("--modele", type=Path)
+    p.add_argument("--sortie", type=Path)
+    p.add_argument("--run", type=Path)
     p.add_argument("--seed", type=int, default=45819)
     p.add_argument("--lots", type=int, default=4)
     p.add_argument("--tirages", type=int, default=8)
@@ -179,4 +248,22 @@ if __name__ == "__main__":
     args = p.parse_args()
     if args.lots < 1 or args.seed < 0 or args.conseils < 0 or not 1 <= args.tirages <= 128:
         p.error("Paramètres invalides")
-    train(args)
+    from .network import read_state
+    from .series import active
+
+    if bool(args.modele) != bool(args.sortie):
+        p.error("Spécifier ensemble --modele et --sortie")
+    args.active_series = not args.modele
+    if args.active_series:
+        folder = args.run or active()
+        if not (folder / "best.pt").is_file():
+            p.error("Entraîner un premier réseau avec ENTRAINER.bat")
+        generation = read_state(folder / "best.pt")["generation"]
+        args.modele = folder / f"gen-{generation:06d}.pt"
+        if not args.modele.is_file():
+            p.error("Génération du champion introuvable")
+        args.sortie = folder / "v2" / args.modele.stem
+        print("Apprentissage de la possession pour", args.modele, flush=True)
+    with writer(args.sortie), Stop() as stop:
+        train(args, stop)
+    print("Dernier lot enregistré dans", args.sortie)

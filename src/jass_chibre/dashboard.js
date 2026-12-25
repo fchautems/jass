@@ -43,7 +43,9 @@ function counters(){
   $("saved").textContent=D.saved?"Sauvegarde du "+new Date(D.saved*1000).toLocaleString("fr-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"Aucune sauvegarde";
   $("serie").textContent="Série "+D.name+(l.device?"  /  "+(l.device==="cuda"?"GPU · CUDA":"CPU"):"");
   const rl=l.type==="rl";
-  $("counts").innerHTML=rl?
+  $("counts").innerHTML=l.type==="possession"?
+    metric(0,"Donnes simulées",fmt(l.donnes))+metric(1,"Lots terminés",fmt(l.etape))+
+    metric(2,"Meilleure perte",fmt(l.meilleure,4))+metric(3,"Dernier débit",fmt(l.donnes_s),"donnes/s"):rl?
     metric(0,"Donnes jouées",fmt(l.donnes))+metric(1,"Parties terminées",fmt(l.parties))+
     metric(2,"Champion actuel","G"+D.best,"· dernière G"+D.generation)+metric(3,active?"Débit du dernier lot":"Dernier débit",fmt(l.donnes_s),"donnes/s"):
     metric(0,"Exemples vus",fmt(l.exemples||0))+metric(1,"Époques terminées",fmt(l.epoque||0))+
@@ -215,6 +217,23 @@ function drawExternal(){
   $("stamm").innerHTML='<h2>Défi Stammtisch</h2><p>Mode simple de Stammtisch · Deux positions par distribution, sans annonces ni stöck. Temps mesuré par équipe et par donne.</p>'+
     table(["Notre IA","Adversaire","Gagnées","Victoires","Pts / donne","IC 95 % · pts","Nous / eux","Date"],rows);
 }
+function drawPossession(){
+  const rows=D.possession, current=rows.at(-1);
+  $("title").textContent="Qui a les cartes ?";
+  $("curveTitle").textContent="Lecture des mains cachées";
+  $("units").hidden=true;
+  $("summary").innerHTML=`<div class="big"><b>${fmt(current.perte,4)}</b><span>perte de validation · lot ${current.etape}</span></div>`;
+  const points=rows.map(r=>({x:r.etape,y:r.perte,d:r.donnes}));
+  lineChart($("graph"),points,null,null,true);
+  $("legend").textContent="Par lot de 192 donnes · plus la perte baisse, mieux le réseau estime la position des cartes.";
+  $("duel").innerHTML=`<div class="cap">Entraînement auxiliaire · G${D.generation}</div>
+    <div class="fight">${portrait(true)}<i>?</i>${portrait(false)}</div>
+    <h2>Le jeu des déductions</h2>
+    <p>L’IA estime qui détient chaque carte inconnue à partir de ce qu’elle a vu à la table.</p>
+    <p>La validation utilise 96 donnes à part. Pour mesurer la force de jeu, lancez EVALUER_V2.bat.</p>`;
+  $("ranks").hidden=true;
+  document.querySelectorAll("nav [data-view]").forEach(b=>b.hidden=b.dataset.view!=="niveau");
+}
 function drawEvals(){
   drawExternal();
   options("evalProfil",[...new Set(D.results.map(r=>r.profil))],true);
@@ -253,6 +272,7 @@ function render(){
   options("profil",Object.keys(D.curves));
   $("profilLabel").hidden=view!=="niveau"||!Object.keys(D.curves).length;
   if(view==="niveau"){
+    if(D.last.type==="possession")return drawPossession();
     const key=$("profil").value||"romand", track=D.curves[key];
     drawTrend(track);drawDuel(key);drawRanks(track);
   }else if(view==="resultats")drawEvals();else drawDetails();

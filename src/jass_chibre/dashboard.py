@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .options import PROFILES
 
-LIMITS = {"rl": 400, "imitation": 120, "selection": 250, "evaluation": 300, "repere": 1500,
+LIMITS = {"rl": 400, "imitation": 120, "possession": 500, "selection": 250, "evaluation": 300, "repere": 1500,
           "test": 2, "corpus": 1, "sauvegarde": 1}
 ASSETS = Path(__file__).parent
 REPORTS = ASSETS.parents[1] / ".local" / "stamm" / "bilans"
@@ -206,7 +206,7 @@ def _task(session, last):
             return None
         left = (session["prochaine"] - last.get("donnes", 0)) % gap
         return dict(label="Prochaine génération · donnes", max=gap, value=gap-(left or gap))
-    field, label = {"epoch": ("epoque", "Époques"), "time": ("", "Secondes"),
+    field, label = {"epoch": ("epoque", "Époques"), "time": ("", "Secondes"), "lots": ("etape", "Lots de cette session"),
                     "deals": ("donnes", "Donnes de cette session"), "games": ("parties", "Parties de cette session")}[unit]
     value = last.get(field, 0) - session["initial"] if field else time.time()-session["debut"]
     return dict(label=label, max=session["limite"], value=max(0, min(value, session["limite"])))
@@ -218,9 +218,10 @@ def snapshot(folder):
     records = _journal(folder).read(folder / "mesures.jsonl")
     rl = records["rl"]
     imitation = records["imitation"]
-    last = (rl or imitation or records["corpus"] or [{}])[-1]
+    possession = {r["etape"]: r for r in records["possession"] if "etape" in r}
+    last = (rl or imitation or list(possession.values()) or records["corpus"] or [{}])[-1]
     try:
-        saved = (folder / "last.pt").stat().st_mtime
+        saved = (folder / ("auxiliaire.pt" if possession else "last.pt")).stat().st_mtime
     except FileNotFoundError:
         saved = None
     generation = max(last.get("generation", 0), (records["selection"] or [{}])[-1].get("generation", 0))
@@ -235,7 +236,8 @@ def snapshot(folder):
         "hardware": hardware(),
         "stopping": bool(token and (folder / (".arret-" + token)).exists()),
         "status": session.get("etat"), "task": _task(session, last) if token else None,
-        "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s"),
+        "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s perte meilleure"),
+        "possession": list(possession.values()),
         "generation": generation, "best": (records["selection"] or [{}])[-1].get("meilleur", 0),
         "curves": _curves(records["repere"]), "results": _matches(records["evaluation"]),
         "gates": _duels(records["selection"]), "external": _external(folder),
@@ -254,7 +256,7 @@ def page(folder: Path):
     state = snapshot(folder)
     data = json.dumps(state, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     last = state["last"]
-    summary = f"{last.get('donnes', 0)} donnes · {last.get('donnes_s', 0):.2f} donnes/s"
+    summary = f"{last.get('donnes', 0)} donnes · {last.get('donnes_s') or 0:.2f} donnes/s"
     html = (ASSETS / "dashboard.html").read_text(encoding="utf-8")
     return (html.replace("/*STYLE*/", (ASSETS / "dashboard.css").read_text(encoding="utf-8"))
             .replace("/*SCRIPT*/", (ASSETS / "dashboard.js").read_text(encoding="utf-8"))

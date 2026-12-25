@@ -18,8 +18,52 @@ def public_plays(v):
     return [p for t in v.history for p in t.plays] + list(v.current_trick)
 
 
-def sample(v, n):
-    """Rejet uniforme sur les mains avec annonces et obligations connues."""
+def allocations(cards, allowed, missing, rng, likelihood=None):
+    """Tirages à effectifs exacts. Chaque branche pèse la masse de toutes ses continuations."""
+    choices = [
+        [(s, float(likelihood[CARD_ID[c], s]) if likelihood is not None else 1.0) for s in allowed[c]] for c in cards
+    ]
+    transitions = {}
+
+    def mass(counts):
+        if counts in transitions:
+            return transitions[counts][0]
+        i = len(cards) - sum(counts)
+        if i == len(cards):
+            return 1.0
+        total = 0.0
+        options = []
+        for seat, prob in choices[i]:
+            if counts[seat]:
+                rest = counts[:seat] + (counts[seat] - 1,) + counts[seat + 1 :]
+                weight = prob * mass(rest)
+                if weight:
+                    total += weight
+                    options.append((total, seat, rest))
+        transitions[counts] = (total, options)
+        return total
+
+    start = tuple(missing)
+    total = mass(start)
+    mass = None  # Rompre le cycle de références de la fonction récursive.
+    if not total:
+        return
+    while True:
+        counts = start
+        seats = []
+        for _ in cards:
+            total, options = transitions[counts]
+            target = rng.random() * total
+            for limit, seat, rest in options:
+                if target < limit or limit == total:
+                    seats.append(seat)
+                    counts = rest
+                    break
+        yield seats
+
+
+def sample(v, n, likelihood=None):
+    """Conditionner les tirages sur les obligations puis vérifier les annonces complètes."""
     past = public_plays(v)
     rng = random.Random(bytes([v.player, CONTRACTS.index(v.trump), *(CARD_ID[c] for _, c in past)]))
     if len(v.history) >= 6:
@@ -52,13 +96,11 @@ def sample(v, n):
         for c in unseen
     }
     cards = sorted(unseen, key=lambda c: (len(allowed[c]), CARD_ID[c]))
-    seats = [s for s, count in enumerate(missing) for _ in range(count)]
     bases = list(map(mask, hands))
     worlds = []
-    for _ in range(n * 100):
-        rng.shuffle(seats)
-        if any(s not in allowed[c] for c, s in zip(cards, seats, strict=True)):
-            continue
+    for attempt, seats in enumerate(allocations(cards, allowed, missing, rng, likelihood)):
+        if attempt >= n * 100:
+            break
         m = bases.copy()
         for c, s in zip(cards, seats, strict=True):
             m[s] |= 1 << CARD_ID[c]
@@ -107,7 +149,23 @@ def exact(v, worlds, actions, threads=3):
     return solve(rows, threads).reshape(len(worlds), len(actions)) * (-1 if v.player % 2 else 1)
 
 
-def replay(v, worlds, model):
+def ownership(v, model):
+    """Probabilités tempérées en sièges absolus, estimées depuis la seule vue du joueur."""
+    import torch
+
+    belief = getattr(model, "belief", None)
+    if belief is None:
+        return None
+    with torch.inference_mode():
+        x = torch.from_numpy(encode(v)[0][None, :])
+        prob = (belief(x)[0] * 0.65).softmax(-1).numpy()
+    out = np.zeros((36, 4))
+    for offset in range(1, 4):
+        out[:, (v.player - offset) % 4] = prob[:, offset - 1].clip(1e-6)
+    return out
+
+
+def replay(v, worlds, model, likelihood=None):
     """Rejouer les historiques publics et pondérer les choix observés avec le réseau."""
     import torch
 
@@ -139,18 +197,16 @@ def replay(v, worlds, model):
             logits, _ = model(*tensors(x, m, next(model.parameters()).device))
             lp = logits.log_softmax(1).cpu().numpy()
         for i, (j, act) in enumerate(indices):
-            weights[j] += max(-5, float(lp[i, act])) * (0.45 if act >= BID else 0.18)
-    belief = getattr(model, "belief", None)
-    if belief is not None:
-        with torch.inference_mode():
-            x = torch.from_numpy(encode(v)[0][None, :])
-            logprob = belief(x).log_softmax(-1)[0].numpy()
-        # Un même ensemble de cartes inconnues dans toutes les hypothèses.
+            strength = (0.25 if act >= BID else 0.10) if likelihood is not None else (0.45 if act >= BID else 0.18)
+            weights[j] += max(-5, float(lp[i, act])) * strength
+    # En fin de donne l'énumération est uniforme. Ailleurs la possession
+    # est déjà intégrée au tirage et ne doit pas être comptée deux fois.
+    if likelihood is not None and len(v.history) >= 6:
+        logprob = np.log(likelihood.clip(1e-6))
         for j, w in enumerate(worlds):
             for seat, hand in enumerate(w):
                 if seat != v.player:
-                    label = (v.player - seat) % 4 - 1
-                    weights[j] += 0.25 * sum(float(logprob[CARD_ID[c], label]) for c in unpack(hand))
+                    weights[j] += sum(float(logprob[CARD_ID[c], seat]) for c in unpack(hand))
     return games, np.exp(weights - weights.max())
 
 
@@ -194,25 +250,30 @@ def search(v, model, n=16, threads=3):
     if not 1 <= n <= 128:
         raise ValueError("1 à 128 tirages")
     actions = legal_actions(v)
-    worlds = sample(v, n)
+    likelihood = ownership(v, model)
+    worlds = sample(v, n, likelihood)
     if not worlds:
         return {}
-    games, weights = replay(v, worlds, model)
+    games, weights = replay(v, worlds, model, likelihood)
     matrix = exact(v, worlds, actions, threads) if len(v.history) >= 4 else rollout(v, games, actions, model, threads)
     return dict(zip(actions, np.average(matrix, axis=0, weights=weights).tolist(), strict=True))
+
+
+def refine(v, model, baseline, n=16, threads=3):
+    """Affiner le coup du réseau, qu'il ait été calculé seul ou par lot."""
+    if v.trump is None:
+        return baseline
+    if library() is None:
+        return improve(v, baseline, n)
+    scores = search(v, model, n, threads)
+    if not scores:
+        return improve(v, baseline, n)
+    best = max(scores, key=scores.get)
+    return best if scores[best] - scores[baseline] > (4 if len(v.history) < 4 else 0.5) else baseline
 
 
 def choose(v, ai, n=16, threads=3):
     legal = legal_actions(v)
     if len(legal) == 1:
         return legal[0]
-    baseline = ai(v)
-    if v.trump is None:
-        return baseline
-    if library() is None:
-        return improve(v, baseline, n)
-    scores = search(v, ai.model, n, threads)
-    if not scores:
-        return improve(v, baseline, n)
-    best = max(scores, key=scores.get)
-    return best if scores[best] - scores[baseline] > (4 if len(v.history) < 4 else 0.5) else baseline
+    return refine(v, ai.model, ai(v), n, threads)

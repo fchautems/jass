@@ -9,7 +9,8 @@ Jouez à quatre, avec un partenaire et deux adversaires pilotés par l’ordinat
 1. Placez le projet sur le disque qui doit héberger le jeu et ses sauvegardes, son environnement Python, ses données et les fichiers temporaires. Par exemple `F:\_Projets\jass`. Installez Python 3.12 x64 avec l’option PATH si nécessaire. L’installateur accepte Python 3.11 à 3.13.
 2. Lancez **`INSTALLER.bat`**. Prévoyez une connexion et plusieurs Go libres pour PyTorch. La fenêtre indique le périphérique réellement testé. L’installateur crée `.venv`, vérifie le calcul et lance les tests. Il laisse le Python système et le pilote en place.
 3. Pour obtenir votre premier modèle, lancez successivement **`PREPARER_DONNEES.bat`**, **`PREENTRAINER.bat`**, puis **`ENTRAINER.bat`**. Attendez la fin de chaque étape. Sans corpus humain autorisé, la première étape produit 1 024 démonstrations du bot heuristique. L’imitation dure par défaut quatre époques. Le premier entraînement par équipes ajoute 2 048 donnes.
-4. Ouvrez **`JOUER.bat`**. Sans modèle, le jeu propose déjà des bots classiques. Avec un réseau, la table utilise par défaut le réseau actuel et une recherche sur les trois derniers plis. Dans **Nouvelle partie**, choisissez la variante, le partenaire, les adversaires, le rythme et la recherche. Les cartes jouables sont mises en évidence. La partie romande s’arrête après la donne où une équipe atteint 1 000 points.
+4. Pour la [V2](V2.md), lancez **`COMPILER_V2.bat`** avec CMake et Visual Studio C++ x64 installés. À refaire après une modification du moteur natif. Sur le PC de développement, la bibliothèque est déjà compilée.
+5. Ouvrez **`JOUER.bat`**. La table privilégie le champion et la recherche V2 à 12 tirages, avec repli sur la V1 si la bibliothèque est absente. Sans modèle, les bots classiques restent disponibles. Dans **Nouvelle partie**, choisissez la variante, le partenaire, les adversaires, le rythme et la recherche. La partie romande s’arrête après la donne où une équipe atteint 1 000 points.
 
 Laissez la fenêtre de commande de la table ouverte pendant la partie. Si le navigateur ne s’ouvre pas, allez sur [la table locale](http://127.0.0.1:8000/). Pour changer de port, utilisez `.\JOUER.bat --port 8010` depuis PowerShell dans le dossier du projet. Les anciens lanceurs `run_jass.bat` et `run_jass.py` restent disponibles.
 
@@ -18,10 +19,13 @@ Laissez la fenêtre de commande de la table ouverte pendant la partie. Si le nav
 | Double-clic | Effet |
 |---|---|
 | `REPRENDRE.bat` | Termine une imitation interrompue ou ajoute 2 048 donnes à l’apprentissage par équipes. Après une imitation terminée, passe à cette seconde phase. |
-| **`REPRENDRE_EN_CONTINU.bat`** | Poursuit l’apprentissage par équipes sans limite de donnes jusqu’à **Ctrl+C**. Si une imitation était interrompue, la reprise finit d’abord cette phase puis s’arrête. Relancez le même fichier pour passer au jeu en continu. |
+| **`REPRENDRE_EN_CONTINU.bat`** | Poursuit l’apprentissage par équipes jusqu’au clic sur **Sauvegarder et arrêter**. Si une imitation était interrompue, la reprise finit d’abord cette phase puis s’arrête. Relancez le même fichier pour passer au jeu en continu. |
 | `ENTRAINER.bat` | Démarre ou prolonge l’apprentissage par équipes. Sans imitation préalable, part de poids aléatoires. |
 | `STATISTIQUES.bat` | Affiche [les courbes locales](http://127.0.0.1:8001/) et les résultats enregistrés. Peut rester ouvert pendant l’entraînement. |
 | `EVALUER.bat` | Évalue le réseau seul sur le Chibre romand face aux bots et, si disponibles, aux anciennes générations. |
+| `PERFECTIONNER_V2.bat` | Entraîne le réseau qui estime les cartes cachées pour le champion. Ajoute 32 lots de 192 donnes. La prochaine ouverture de la table utilise sa meilleure validation. |
+| `EVALUER_V2.bat` | Oppose le champion avec recherche au même champion sans recherche sur 48 paires romandes. Les résultats apparaissent dans Évaluations. |
+| `DEFIER_STAMMTISCH.bat` | Joue 32 paires à 32 tirages contre le mode fort, en local. Requiert Node et les fichiers officiels indiqués dans [V2.md](V2.md). |
 | `RUNPOD.bat` | Vérifie la préparation locale du transfert. Aucune location ni dépense automatique. |
 
 Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisissez **une** commande.
@@ -35,7 +39,7 @@ Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisisse
 
 Le suivi s’ouvre automatiquement dans le navigateur avec les lanceurs Windows de préentraînement, d’entraînement et de reprise. Pour arrêter, cliquez sur **Sauvegarder et arrêter** puis attendez **Arrêté · modèle sauvegardé**. Fermer l’onglet laisse le calcul en cours. Pour le retrouver, lancez `STATISTIQUES.bat`. Le port habituel est 8001, avec choix d’un port libre si ce dernier est occupé. Le serveur automatique se ferme après deux minutes sans consultation.
 
-La courbe compare les générations au même bot sur les mêmes distributions, avec échange des positions. « En progrès » signifie que l’intervalle à 95 % du gain de points par rapport à G0 est entièrement positif sur au moins 30 paires. Le duel direct indique la génération réellement évaluée et peut donc dater de plusieurs générations. Une donne comprend neuf plis. Les parties peuvent finir à des moments différents sur les tables parallèles.
+**L’arène du Jass** affiche les 100 dernières générations par défaut. La courbe violette lisse les mesures face au même bot sur les mêmes distributions. L’écart entre les deux moitiés de la période indique la tendance. Pour vérifier un gain, relancez une évaluation sur de nouvelles distributions. Le dernier duel de sélection compare le candidat au champion en place. Une petite majorité de victoires peut laisser le titre au champion si l’avantage en points reste incertain. G0 demeure dans l’historique. Une donne comprend neuf plis.
 
 En secours, faites **Ctrl+C une fois** dans la fenêtre d’entraînement et attendez **État complet enregistré**. Utilisez `--sans-navigateur` pour lancer sans ouvrir le suivi.
 

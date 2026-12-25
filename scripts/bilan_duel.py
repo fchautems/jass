@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from jass_chibre.evaluation import summarize
@@ -13,7 +13,8 @@ def report(paths):
     for path in paths:
         rows.extend(json.loads(line) for line in path.read_text(encoding="utf8").splitlines())
     configurations = {(r["adversaire"], r["modele"], r["aux"], r["tirages"], r.get("version", "V2.0")) for r in rows}
-    if len(configurations) != 1 or len({r["seed"] for r in rows}) != len(rows):
+    ids = {tuple(r.get("identite", [])) for r in rows}
+    if len(configurations) != 1 or len(ids) != 1 or len({r["seed"] for r in rows}) != len(rows):
         raise ValueError("Doublon, fichiers vides ou configurations différentes")
     results = summarize([r["ecarts"] for r in rows])
     for key in ("nous", "stamm"):
@@ -28,7 +29,7 @@ def publish(result, paths, name):
     if not name or not name.replace("-", "").isalnum():
         raise ValueError("Nom de bilan attendu, lettres, chiffres et tirets")
     model = Path(result["modele"]).resolve(strict=True)
-    date = datetime.fromtimestamp(max(p.stat().st_mtime for p in paths), timezone.utc)
+    date = datetime.fromtimestamp(max(p.stat().st_mtime for p in paths), UTC)
     REPORTS.mkdir(parents=True, exist_ok=True)
     with (REPORTS / f"{name}.json").open("x", encoding="utf8") as stream:
         json.dump(dict(result, modele=str(model), date=date.isoformat()), stream)

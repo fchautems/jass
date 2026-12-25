@@ -52,6 +52,7 @@ def parser():
             c.add_argument("--paires", type=int, default=100)
             c.add_argument("--serie", action="store_true", help="Comparer toutes les générations à un bot fixe")
             c.add_argument("--fin", type=int, default=0, help="Répartitions à étudier dans les trois derniers plis")
+            c.add_argument("--v2", type=int, default=0, help="Recherche V2 du candidat, 1 à 128 tirages")
             c.add_argument("--parties", action="store_true", help="Jouer jusqu’à la cible")
             c.add_argument("--test-imitation", action="store_true", help="Ouvrir le jeu de test final")
             continue
@@ -224,7 +225,7 @@ def _evaluate(a):
     device = configure(a.device, a.threads, a.seed)
     if a.serie:
         from .learning import BENCHMARK_SEED
-        if a.fin or a.parties or a.test_imitation or a.contre != "auto" or a.modele != "auto":
+        if a.fin or a.v2 or a.parties or a.test_imitation or a.contre != "auto" or a.modele != "auto":
             raise ValueError("La série compare les générations seules à l’heuristique sur des donnes fixes")
         generations = sorted(a.run.glob("gen-*.pt"))
         if not generations:
@@ -241,8 +242,19 @@ def _evaluate(a):
                       f"{stats['taux_victoire']:.1%} de victoires", flush=True)
         return
     name = a.modele if a.modele != "auto" else ("last.pt" if (a.run / "last.pt").exists() else "heuristique")
+    if a.v2 and a.modele == "auto":
+        name = "best.pt"
     item = _resolve(name, a.run)
     candidate = load_model(item, device) if isinstance(item, Path) else item
+    aux = None
+    if a.v2:
+        from .teacher import attach, auxiliary_path
+        if not isinstance(item, Path):
+            raise ValueError("Un réseau est requis pour évaluer la V2")
+        aux = auxiliary_path(item.parent, candidate.snapshot["generation"])
+        if aux:
+            attach(candidate, aux)
+        print(f"V2 · {a.v2} tirages · auxiliaire {aux or 'désactivé'}", flush=True)
     if a.test_imitation:
         if not isinstance(item, Path):
             raise ValueError("Un réseau est requis pour tester l’imitation")
@@ -253,7 +265,9 @@ def _evaluate(a):
         report = accuracy(candidate, data, "test", device)
         print(log_event(a.run, dict(type="test", modele=name, resultats=report, corpus=data[1]["id"])))
     rivals = [r.strip() for r in a.contre.split(",")]
-    if a.contre == "auto":
+    if a.contre == "auto" and a.v2:
+        rivals = [name]
+    elif a.contre == "auto":
         rivals = ["aleatoire", "simple", "heuristique"]
         historic = sorted(a.run.glob("gen-*.pt"))
         if historic:
@@ -263,9 +277,18 @@ def _evaluate(a):
         rivals = [r for r in rivals if r != name]
     for key, opts in profiles(a.profils).items():
         for label in rivals:
-            opponent = _resolve(label, a.run)
-            result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties, endgame=a.fin)
+            opponent = candidate if a.v2 and name == label else _resolve(label, a.run)
+            def progress(done, total, key=key, label=label):
+                print(f"{key} contre {label} · {done} / {total} paires terminées", flush=True)
+            result = evaluate(candidate, opponent, opts, a.paires, a.seed, device, full=a.parties, endgame=a.fin,
+                              v2=a.v2, batch_size=2 if a.v2 else 128, on_progress=progress if a.v2 else None)
             display = f"{name} + fin {a.fin}" if a.fin else name
+            if a.v2:
+                gen = candidate.snapshot.get("generation")
+                display = f"{'G'+str(gen) if gen is not None else name} · V2 · {a.v2} tirages"
+                result.update(v2=a.v2, possession=aux is not None, reseau=name)
+                if name == label:
+                    label = f"G{gen} · réseau seul" if gen is not None else name
             log_event(a.run, {"type": "evaluation", "profil": key, "modele": display, "contre": label,
                               **getattr(candidate, "snapshot", {}),
                               "regles": opts.to_dict(), **result})

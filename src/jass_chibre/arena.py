@@ -37,7 +37,7 @@ class Table:
         return self.game.score_tuple(), self.game.next_dealer_starter, self.game.is_game_over()
 
 
-def play_batch(tables, models, device, rng=None, endgame=0):
+def play_batch(tables, models, device, rng=None, endgame=0, v2=0):
     """Un passage par réseau et par tour pour tout le groupe de tables."""
     for _ in range(38):  # chibre éventuel, contrat puis 36 poses
         pending = defaultdict(list)
@@ -64,7 +64,10 @@ def play_batch(tables, models, device, rng=None, endgame=0):
                 if training:
                     t.moves.append((seat % 2, *obs, int(actions[i]), logp[i], values[i]))
                 action = int(actions[i])
-                if endgame and who == "candidat":
+                if v2 and who == "candidat":
+                    from .search import refine
+                    action = refine(public, models[who], action, v2)
+                elif endgame and who == "candidat":
                     from .endgame import improve
                     action = improve(public, action, endgame)
                 apply_action(t.deal, action)

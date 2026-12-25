@@ -45,7 +45,7 @@ def summarize(margins):
 
 
 def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", batch_size=128, full=False, endgame=0,
-             pair_means=None):
+             pair_means=None, v2=0, on_progress=None):
     """Chaque camp reçoit les deux lots de mains, à entame et série de tirages identiques."""
     if pairs < 1 or batch_size < 1:
         raise ValueError("Effectifs positifs requis")
@@ -58,6 +58,12 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
         return label
 
     a, b = policy(candidate, "candidat"), policy(rival, "reference")
+    if v2:
+        from .native import library
+        if endgame or a != "candidat" or not 1 <= v2 <= 128:
+            raise ValueError("La V2 demande un réseau, 1 à 128 tirages et aucune option --fin")
+        if library() is None:
+            raise RuntimeError("Lancer COMPILER_V2.bat avant la recherche V2")
     if endgame and (a != "candidat" or not 1 <= endgame <= 128):
         raise ValueError("La recherche de fin de donne nécessite un modèle et de 1 à 128 échantillons")
     rng = random.Random(seed)
@@ -72,7 +78,7 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
         while pending:
             tables = [Table(options, series.getrandbits(63), (b, a) if swap else (a, b), score, starter)
                       for idx, swap, series, score, starter in pending]
-            play_batch(tables, models, device, endgame=endgame)
+            play_batch(tables, models, device, endgame=endgame, v2=v2)
             played += len(tables)
             following = []
             for table, (idx, swap, series, _, _) in zip(tables, pending, strict=True):
@@ -82,6 +88,8 @@ def evaluate(candidate, rival, options, pairs=100, seed=1234567, device="cpu", b
                 else:
                     margins[idx, swap] = score[swap] - score[1-swap]
             pending = following
+        if on_progress is not None:
+            on_progress(min(offset + batch_size, pairs), pairs)
     elapsed = max(perf_counter() - start, 1e-9)
     if pair_means is not None:
         pair_means.extend(margins.mean(axis=1))

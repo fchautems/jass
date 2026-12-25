@@ -20,9 +20,17 @@ if "%~1"=="jouer" goto autonome
 echo Lancer INSTALLER.bat avant cet outil.
 exit /b 1
 :pret
-if "%~1"=="runpod" goto nuage
 if not defined JASS_SANS_PAUSE if not defined JASS_SUIVI set "JASS_SUIVI=1"
+if defined JASS_MODE_POSSESSION goto possession
+if defined JASS_DEFI goto defi
+if "%~1"=="runpod" goto nuage
 ".venv\Scripts\python.exe" jass.py %*
+exit /b %errorlevel%
+:possession
+".venv\Scripts\python.exe" -m jass_chibre.teacher %*
+exit /b %errorlevel%
+:defi
+".venv\Scripts\python.exe" scripts\stammtisch.py --champion %*
 exit /b %errorlevel%
 :nuage
 ".venv\Scripts\python.exe" scripts\runpod.py %*
