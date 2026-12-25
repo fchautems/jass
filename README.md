@@ -19,11 +19,11 @@ Laissez la fenêtre de commande de la table ouverte pendant la partie. Si le nav
 | Double-clic | Effet |
 |---|---|
 | `REPRENDRE.bat` | Termine une imitation interrompue ou ajoute 2 048 donnes à l’apprentissage par équipes. Après une imitation terminée, passe à cette seconde phase. |
-| **`REPRENDRE_EN_CONTINU.bat`** | Poursuit l’apprentissage par équipes jusqu’au clic sur **Sauvegarder et arrêter**. Si une imitation était interrompue, la reprise finit d’abord cette phase puis s’arrête. Relancez le même fichier pour passer au jeu en continu. |
+| **`REPRENDRE_EN_CONTINU.bat`** | Entraîne le jeu et la déduction sur les mêmes donnes jusqu’au clic sur **Sauvegarder et arrêter**. Si une imitation était interrompue, la reprise finit d’abord cette phase puis s’arrête. Relancez le même fichier pour passer au jeu en continu. |
 | `ENTRAINER.bat` | Démarre ou prolonge l’apprentissage par équipes. Sans imitation préalable, part de poids aléatoires. |
 | `STATISTIQUES.bat` | Affiche [les courbes locales](http://127.0.0.1:8001/) et les résultats enregistrés. Peut rester ouvert pendant l’entraînement. |
 | `EVALUER.bat` | Évalue le réseau seul sur le Chibre romand face aux bots et, si disponibles, aux anciennes générations. |
-| `PERFECTIONNER_V2.bat` | Entraîne le réseau qui estime les cartes cachées pour le champion. Ajoute 32 lots de 192 donnes. La prochaine ouverture de la table utilise sa meilleure validation. |
+| `PERFECTIONNER_V2.bat` | Expérience séparée de déduction pour le champion, sur 32 lots de 192 donnes. Facultatif. La table donne priorité au meilleur réseau de déduction issu de l’entraînement commun. |
 | `EVALUER_V2.bat` | Oppose le champion avec recherche au même champion sans recherche sur 48 paires romandes. Les résultats apparaissent dans Évaluations. |
 | `DEFIER_STAMMTISCH.bat` | Joue 32 paires à 32 tirages contre le mode fort, en local. Requiert Node et les fichiers officiels indiqués dans [V2.md](V2.md). |
 | `RUNPOD.bat` | Vérifie la préparation locale du transfert. Aucune location ni dépense automatique. |
@@ -35,7 +35,13 @@ Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisisse
 .\REPRENDRE.bat --donnes 10000
 .\REPRENDRE.bat --parties 100
 .\REPRENDRE.bat --continu
+.\REPRENDRE.bat --avec-deduction --donnes 10000
+.\REPRENDRE.bat --continu --sans-deduction
 ```
+
+**Un seul double-clic suffit pour les deux réseaux.** Le mode continu reprend le dernier joueur et son optimiseur. Le champion reste protégé. À la première activation, la déduction reprend les meilleurs poids disponibles de la série ou l’auxiliaire local de la V2. Les deux apprentissages sont ensuite enregistrés ensemble dans `last.pt`. Une reprise limitée conserve le réglage de la série. L’option `--sans-deduction` met le second réseau en pause sans effacer ses progrès.
+
+Dans **Entraînement**, la précision indique la proportion de cartes encore chez les trois autres joueurs attribuées au bon siège sur 96 donnes fixes de validation. La perte mesure la qualité des probabilités. La table V2 recharge à la prochaine partie la version ayant la perte la plus basse. Les duels restent nécessaires pour savoir si le niveau de jeu progresse.
 
 Pour la GTX 1070 Ti du PC de développement, le réglage le plus rapide du dernier calibrage était `.\REPRENDRE.bat --continu --device cuda --tables 768 --lot 2048`. Ces paramètres modifient les lots de la série et restent enregistrés à la reprise. Le changement de taille des lots peut modifier l’apprentissage. Pour garder la configuration actuelle, utilisez simplement `REPRENDRE_EN_CONTINU.bat`.
 

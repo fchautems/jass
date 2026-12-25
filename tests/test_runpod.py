@@ -32,7 +32,7 @@ def test_budget_estimate_and_dry_run(monkeypatch):
 
 def test_portable_backup_and_no_secrets(tmp_path):
     run = Run(tmp_path / "initial", device="cpu", hidden=32)
-    learn(run, Stop(), deals=8, profiles=PROFILES, parallel=4, generation=8, gate=0)
+    learn(run, Stop(), deals=8, profiles=PROFILES, parallel=4, generation=8, gate=0, deduction=True)
     for f in (".env", "secret.pem", "donnes.csv", "table.jsonl", "malveillant.pt"):
         (run.folder / f).write_text("DONNEE_PRIVEE")
     aux = run.folder / "v2/gen-000001"
@@ -43,15 +43,18 @@ def test_portable_backup_and_no_secrets(tmp_path):
     transfert.bundle(run.folder, out, deploy=True)
     assert b"DONNEE_PRIVEE" not in out.read_bytes()
     assert not any(k.startswith("donnees/") for k in transfert.verify(out))
-    assert {"src/jass_chibre/fast_features.py", "src/jass_chibre/teacher.py", "native/features.hpp",
+    assert {"src/jass_chibre/fast_features.py", "src/jass_chibre/teacher.py", "src/jass_chibre/joint.py", "native/features.hpp",
             "native/CMakeLists.txt", "scripts/validate_native.py"} <= transfert.verify(out).keys()
     received = tmp_path / "recu"
     assert transfert.restore(out, received) == run.meta["step"]
     assert not (received / "src").exists()
     assert (received / "v2/gen-000001/possession.pt").read_bytes() == b"modele"
     second = Run(received, device="cpu")
+    assert (received / "possession-continue.pt").is_file()
+    assert second.deduction["step"] == 2
     assert second.meta["pool"] == run.meta["pool"] and second.optim.state
     learn(second, Stop(), deals=4)
+    assert second.deduction["step"] == 3
     assert second.meta["deals"] == 12
     with pytest.raises(FileExistsError):
         transfert.restore(out, received)

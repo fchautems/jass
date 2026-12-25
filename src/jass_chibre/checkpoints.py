@@ -111,6 +111,8 @@ class Run:
                      "generation": 0, "epoch": 0, "shard": 0, "pos": 0, "lanes": {}, "seconds": 0.0}
         self.optim = None
         self.visual = False
+        self.deduction = state.get("deduction") if state else None
+        self.publish_deduction = False
         if state:
             self.model.load_state_dict(state["model"])
             self.meta = state["training"]
@@ -135,7 +137,14 @@ class Run:
         payload = {**weights(self.model), "training": self.meta, "optimizer": self.optim.state_dict(),
                    "rng": self.rng.getstate(), "torch_rng": torch.get_rng_state(),
                    "cuda_rng": torch.cuda.get_rng_state() if self.device.type == "cuda" else None}
+        if self.deduction is not None:
+            payload["deduction"] = self.deduction
         save_atomic(self.path, payload)
+        if self.deduction is not None:
+            path = self.folder / "possession-continue.pt"
+            if self.publish_deduction or not path.is_file():
+                save_atomic(path, self.deduction["best"])
+                self.publish_deduction = False
         self.event("sauvegarde", meilleur=self.meta.get("best", 0), secondes=self.meta["seconds"])
         self.last_save = time.monotonic()
 

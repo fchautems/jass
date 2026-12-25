@@ -69,6 +69,11 @@ def parser():
             c.add_argument("--donnes", type=int, help="Donnes supplémentaires")
             c.add_argument("--parties", type=int, help="Parties supplémentaires terminées")
             c.add_argument("--continu", action="store_true", help="Jusqu’à Ctrl+C")
+            mode = c.add_mutually_exclusive_group()
+            mode.add_argument("--avec-deduction", dest="deduction", action="store_true", default=None,
+                              help="Apprendre aussi à localiser les cartes (automatique en continu)")
+            mode.add_argument("--sans-deduction", dest="deduction", action="store_false", default=None,
+                              help="Entraîner uniquement le joueur et conserver la déduction")
             c.add_argument("--workers", type=int, help="Processus de simulation")
             c.add_argument("--tables", type=int, help="Tables par collecte")
             c.add_argument("--lot", type=int)
@@ -196,6 +201,7 @@ def _train(a, automatic):
                 stop.watch(run, "continuous", run.meta["deals"], None, interval=cfg["generation"],
                            upcoming=run.meta.get("next_generation", cfg["generation"]))
             learn(run, stop, profiles=profiles(a.profils or "tous"), deals=count, games=a.parties,
+                  deduction=True if a.continu and a.deduction is None else a.deduction,
                   workers=cfg.get("workers", 1), parallel=cfg["parallel"], minibatch=cfg["minibatch"],
                   epochs=cfg["epochs"], lr=a.lr if a.lr is not None else 0.0003, stage=cfg["stage"],
                   generation=cfg["generation"], gate=cfg["gate"], save_every=a.sauvegarde)

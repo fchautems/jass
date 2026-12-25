@@ -39,17 +39,17 @@ def _unpack(payload):
     return model.eval()
 
 
-def _worker(jobs, current, other, seed):
-    return rollout(jobs, _unpack(current), _unpack(other), "cpu", seed)
+def _worker(jobs, current, other, seed, deduction):
+    return rollout(jobs, _unpack(current), _unpack(other), "cpu", seed, deduction=deduction)
 
 
-def collect(run, jobs, opponent, pool, workers):
+def collect(run, jobs, opponent, pool, workers, *, deduction=False):
     run.model.eval()
     if pool is None:
-        return rollout(jobs, run.model, opponent, run.device, run.rng.getrandbits(63))
+        return rollout(jobs, run.model, opponent, run.device, run.rng.getrandbits(63), deduction=deduction)
     width = (len(jobs) + workers - 1) // workers
     current, old = _pack(run.model), _pack(opponent)
-    futures = [pool.submit(_worker, jobs[i:i+width], current, old, run.rng.getrandbits(63))
+    futures = [pool.submit(_worker, jobs[i:i+width], current, old, run.rng.getrandbits(63), deduction)
                for i in range(0, len(jobs), width)]
     outputs = [f.result() for f in futures]
     parts = [arrays for arrays, _ in outputs if arrays]
@@ -151,7 +151,7 @@ def _make_jobs(run, profiles, count, lane_count, old, fixed_lanes=False):
     return jobs, keys
 
 
-def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parallel=64, minibatch=512,
+def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parallel=64, minibatch=512, deduction=None,
           epochs=3, lr=0.0003, stage=2048, generation=2048, gate=64, save_every=30):
     m = run.meta
     if (deals is not None and deals <= 0) or (games is not None and games <= 0):
@@ -178,6 +178,13 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
         run.export("best.pt")
         run.save()
     cfg = m["config"]
+    if deduction is not None:
+        cfg["deduction"] = deduction
+    auxiliary = None
+    if cfg.get("deduction"):
+        from .joint import JointBelief
+        auxiliary = JointBelief(run)
+        print(f"Jeu et déduction ensemble · {run.deduction['step']} lots de déduction déjà effectués", flush=True)
     profiles = {k: GameOptions(**v) for k, v in cfg["profiles"].items()}
     limit = m["deals"] + deals if deals else float("inf")
     target = m["games"] + games if games else float("inf")
@@ -195,11 +202,13 @@ def learn(run, stop, *, profiles=None, deals=None, games=None, workers=1, parall
                 opponent = load_model(run.folder / current_old, "cpu" if pool else run.device)
                 old = current_old
             jobs, keys = _make_jobs(run, profiles, count, parallel, old, fixed_lanes=games is not None)
-            arrays, states = collect(run, jobs, opponent, pool, workers)
+            arrays, states = collect(run, jobs, opponent, pool, workers, deduction=auxiliary is not None)
             collection = time.monotonic() - start
             if not arrays:
                 raise RuntimeError("Aucune décision libre collectée")
-            metrics = update(run, arrays, cfg["epochs"], cfg["minibatch"])
+            metrics = update(run, arrays[:6], cfg["epochs"], cfg["minibatch"])
+            if auxiliary is not None:
+                metrics.update(auxiliary.update(arrays[0], arrays[6]))
             m["lanes"].update(zip(keys, states, strict=True))
             m["deals"] += count
             m["games"] += sum(starter is None for _, starter in states)

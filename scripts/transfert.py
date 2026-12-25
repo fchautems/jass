@@ -11,13 +11,13 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WEIGHTS = re.compile(r"(?:last|best|gen-[0-9]{6,}|avant-rl|imitation(?:-best)?)\.pt|mesures\.jsonl")
+WEIGHTS = re.compile(r"(?:last|best|gen-[0-9]{6,}|avant-rl|imitation(?:-best)?|possession-continue)\.pt|mesures\.jsonl")
 APPLICATION = ("jass.py", "pyproject.toml", "scripts/transfert.py", "scripts/pod_job.py",
                "native/CMakeLists.txt", "native/jass.cpp", "native/features.hpp", "scripts/validate_native.py")
 AUXILIARY = re.compile(r"v2/gen-[0-9]{6,}/(?:(?:auxiliaire|possession|candidat)\.pt|mesures\.jsonl)")
 MODULES = ("__init__.py", "actions.py", "arena.py", "bots.py", "checkpoints.py", "cli.py", "dashboard.py",
            "dashboard.html", "dashboard.css", "dashboard.js",
-           "contracts.py", "fast_features.py", "hardware.py", "native.py", "search.py", "teacher.py",
+           "contracts.py", "fast_features.py", "hardware.py", "joint.py", "native.py", "search.py", "teacher.py",
            "dataset.py", "endgame.py", "engine.py", "evaluation.py", "features.py", "imitation.py", "learning.py", "model.py",
            "network.py", "options.py", "records.py", "rules.py", "series.py", "sources.py", "table.css", "validation.py", "webapp.py")
 PREFIX = "runs/principal/"

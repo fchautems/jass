@@ -44,6 +44,11 @@ function counters(){
   $("saved").textContent=D.saved?"Sauvegarde du "+new Date(D.saved*1000).toLocaleString("fr-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"Aucune sauvegarde";
   $("serie").textContent="Série "+D.name+(l.device?"  /  "+(l.device==="cuda"?"GPU · CUDA":"CPU"):"");
   const rl=l.type==="rl";
+  const joint=$("joint");
+  joint.hidden=!Number.isFinite(l.precision_deduction);
+  if(!joint.hidden){
+    joint.innerHTML=`<span class="chip">Jeu + déduction</span> <b>${pct(l.precision_deduction)}</b> des cartes cachées attribuées au bon joueur sur 96 donnes de validation · ${fmt(l.vues_deduction)} décisions étudiées`;
+  }
   $("counts").innerHTML=l.type==="possession"?
     metric(0,"Donnes simulées",fmt(l.donnes))+metric(1,"Lots terminés",fmt(l.etape))+
     metric(2,"Meilleure perte",fmt(l.meilleure,4))+metric(3,"Dernier débit",fmt(l.donnes_s),"donnes/s"):rl?
@@ -263,6 +268,11 @@ function drawDetails(){
     ["Imitation des cartes · époque",im,"epoque",r=>r.validation.carte.precision,true],["Imitation de l’atout · époque",im,"epoque",r=>r.validation.atout.precision,true],
     ["Entropie · donnes jouées",t,"donnes",r=>r.entropie],["Perte de valeur · donnes jouées",t,"donnes",r=>r.valeur]
   ];
+  if(t.some(r=>Number.isFinite(r.precision_deduction))){
+    $("intro").textContent+=" La déduction se mesure sur les mêmes 96 donnes réservées. Une perte plus basse indique de meilleures probabilités.";
+    charts.unshift(["Cartes bien localisées · validation",t,"donnes",r=>r.precision_deduction,true],
+                   ["Perte de déduction · validation",t,"donnes",r=>r.perte_deduction]);
+  }
   $("charts").innerHTML=charts.map((c,i)=>`<div class="detail"><h3>${c[0]}<b id="m${i}"></b></h3><div class="mini" id="mini${i}"></div></div>`).join("");
   charts.forEach(([name,rows,key,get,percent],i)=>{
     const vals=rows.filter(r=>Number.isFinite(get(r))).map(r=>({x:r[key],y:get(r)*(percent?100:1)}));

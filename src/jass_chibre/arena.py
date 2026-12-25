@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .actions import apply_action, legal_actions
+from .actions import CARD_ID, apply_action, legal_actions
 from .bots import BOT_NAMES, bot_action
 from .engine import GameState
 from .fast_features import encode_batch
@@ -15,6 +15,17 @@ from .network import predict_arrays
 from .options import GameOptions
 
 LEARNER = "apprenant"
+
+
+def ownership_labels(deal, player):
+    """Cible privée après la décision, jamais un argument d'inférence."""
+    y = np.full(36, -100, dtype=np.int8)
+    for seat, hand in deal.hands.items():
+        if seat != player:
+            owner = (player - seat) % 4 - 1
+            for card in hand:
+                y[CARD_ID[card]] = owner
+    return y
 
 
 @dataclass
@@ -37,7 +48,7 @@ class Table:
         return self.game.score_tuple(), self.game.next_dealer_starter, self.game.is_game_over()
 
 
-def play_batch(tables, models, device, rng=None, endgame=0, v2=0):
+def play_batch(tables, models, device, rng=None, endgame=0, v2=0, *, deduction=False):
     """Un passage par réseau et par tour pour tout le groupe de tables."""
     for _ in range(38):  # chibre éventuel, contrat puis 36 poses
         pending = defaultdict(list)
@@ -63,7 +74,12 @@ def play_batch(tables, models, device, rng=None, endgame=0, v2=0):
                                                     rng=rng if training else None, actions_only=not training)
             for i, (t, seat, _, public) in enumerate(batch):
                 if training:
-                    t.moves.append((seat % 2, x[i], masks[i], int(actions[i]), logp[i], values[i]))
+                    move = (seat % 2, x[i], masks[i], int(actions[i]), logp[i], values[i])
+                    if deduction:
+                        # Même vue publique que le joueur, cible avant de poser la carte.
+                        y = ownership_labels(t.deal, seat) if public.trump is not None else np.full(36, -100, np.int8)
+                        move += (y,)
+                    t.moves.append(move)
                 action = int(actions[i])
                 if v2 and who == "candidat":
                     from .search import refine
@@ -88,18 +104,21 @@ def team_returns(t: Table, score, finished):
     return result, -result
 
 
-def rollout(jobs, model, opponent, device, seed):
+def rollout(jobs, model, opponent, device, seed, *, deduction=False):
     """Retourne les décisions de la politique courante seulement, jamais celles de l'adversaire figé."""
     models = {LEARNER: model}
     if opponent is not None:
         models["ancien"] = opponent
     tables = [Table(**job) for job in jobs]
-    play_batch(tables, models, device, np.random.default_rng(seed))
+    play_batch(tables, models, device, np.random.default_rng(seed), deduction=deduction)
     rows, states = [], []
     for t in tables:
         score, starter, finished = t.finish()
         rewards = team_returns(t, score, finished)
-        rows.extend((*move, rewards[team]) for team, *move in t.moves)
+        if deduction:
+            rows.extend((*move, rewards[team], label) for team, *move, label in t.moves)
+        else:
+            rows.extend((*move, rewards[team]) for team, *move in t.moves)
         states.append(((0, 0), None) if finished else (score, starter))
     arrays = tuple(np.stack(items) for items in zip(*rows, strict=True)) if rows else ()
     return arrays, states

@@ -236,12 +236,13 @@ def snapshot(folder):
         "hardware": hardware(),
         "stopping": bool(token and (folder / (".arret-" + token)).exists()),
         "status": session.get("etat"), "task": _task(session, last) if token else None,
-        "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s perte meilleure"),
+        "last": _subset(last, "type utc device donnes parties etape donnes_s exemples epoque exemples_s perte meilleure "
+                        "precision_deduction lots_deduction vues_deduction record_deduction"),
         "possession": list(possession.values()),
-        "generation": generation, "best": (records["selection"] or [{}])[-1].get("meilleur", 0),
+        "generation": generation, "best": (records["selection"] or [{}])[-1].get("meilleur", save.get("meilleur", 0)),
         "curves": _curves(records["repere"]), "results": _matches(records["evaluation"]),
         "gates": _duels(records["selection"]), "external": _external(folder),
-        "training": [_subset(row, "donnes donnes_s entropie valeur") for row in rl],
+        "training": [_subset(row, "donnes donnes_s entropie valeur precision_deduction perte_deduction") for row in rl],
         "imitation": [_subset(row, "epoque validation exemples") for row in imitation],
         "sources": (records["corpus"] or [{}])[-1].get("sources", {}),
         "test": (records["test"] or [{}])[-1].get("resultats", {}),
@@ -296,7 +297,7 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(folder, port=8001, browser=True, automatic=False):
-    identity = hashlib.sha256(("v2:" + str(Path(folder).resolve())).encode()).hexdigest()
+    identity = hashlib.sha256(("v2.2:" + str(Path(folder).resolve())).encode()).hexdigest()
     last_view = 0
 
     class Handler(BaseHTTPRequestHandler):

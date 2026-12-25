@@ -72,7 +72,8 @@ class WebSession:
     number: int = 0
 
     def models(self):
-        return {p.name: p for p in sorted(self.folder.glob("*.pt")) if p.is_file() and not p.is_symlink()}
+        return {p.name: p for p in sorted(self.folder.glob("*.pt"))
+                if p.name != "possession-continue.pt" and p.is_file() and not p.is_symlink()}
 
     def menu(self):
         if self.model_menu is None:

@@ -13,7 +13,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .actions import CARD_ID, apply_action, legal_actions
+from .actions import apply_action, legal_actions
+from .arena import ownership_labels
 from .checkpoints import Stop, log_event, writer
 from .engine import GameState
 from .features import GLOBAL_WIDTH, SUIT_WIDTH, encode
@@ -24,7 +25,10 @@ from .search import search
 
 
 def auxiliary_path(folder, generation):
-    """Préférer un auxiliaire validé de la même série et de la même génération."""
+    """Le réseau commun suit les générations, les anciens auxiliaires restent disponibles."""
+    joint = Path(folder) / "possession-continue.pt"
+    if joint.is_file():
+        return joint
     if generation is not None:
         path = Path(folder) / "v2" / f"gen-{generation:06d}" / "possession.pt"
         if path.is_file():
@@ -59,14 +63,14 @@ def attach(model, path):
     model.__dict__["belief"] = b.eval()
 
 
-def positions(actor, seed, count, device):
+def positions(actor, seed, count, device, *, reserved=False):
     rng = random.Random(seed)
     opts = list(PROFILES.values())
     for start in range(0, count, 96):
         deals = [
             GameState(
                 rng.choice([opts[0], opts[2], rng.choice(opts)]), next_dealer_starter=rng.randrange(4)
-            ).start_deal(seed=rng.getrandbits(63))
+            ).start_deal(seed=rng.getrandbits(63) | (int(reserved) << 63))
             for _ in range(min(count - start, 96))
         ]
         marks = [rng.randrange(4) for _ in deals]
@@ -84,12 +88,7 @@ def positions(actor, seed, count, device):
                 obs = encode(v, legal)
                 if v.trump is not None and (len(d.current_trick) + len(v.history)) % 4 == marks[i]:
                     # Les mains réelles ne fournissent que la cible de classification.
-                    y = np.full(36, -100, np.int64)
-                    for p, hand in d.hands.items():
-                        if p != v.player:
-                            for c in hand:
-                                y[CARD_ID[c]] = (v.player - p) % 4 - 1
-                    yield v, obs, y
+                    yield v, obs, ownership_labels(d, v.player).astype(np.int64)
                 batch.append(obs)
                 moves.append(d)
             if batch:
