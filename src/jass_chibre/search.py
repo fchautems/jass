@@ -140,6 +140,17 @@ def replay(v, worlds, model):
             lp = logits.log_softmax(1).cpu().numpy()
         for i, (j, act) in enumerate(indices):
             weights[j] += max(-5, float(lp[i, act])) * (0.45 if act >= BID else 0.18)
+    belief = getattr(model, "belief", None)
+    if belief is not None:
+        with torch.inference_mode():
+            x = torch.from_numpy(encode(v)[0][None, :])
+            logprob = belief(x).log_softmax(-1)[0].numpy()
+        # Un même ensemble de cartes inconnues dans toutes les hypothèses.
+        for j, w in enumerate(worlds):
+            for seat, hand in enumerate(w):
+                if seat != v.player:
+                    label = (v.player - seat) % 4 - 1
+                    weights[j] += 0.25 * sum(float(logprob[CARD_ID[c], label]) for c in unpack(hand))
     return games, np.exp(weights - weights.max())
 
 
