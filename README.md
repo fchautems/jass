@@ -37,6 +37,8 @@ Pour régler la durée, ouvrez PowerShell dans le dossier du projet et choisisse
 .\REPRENDRE.bat --continu
 ```
 
+Pour la GTX 1070 Ti du PC de développement, le réglage le plus rapide du dernier calibrage était `.\REPRENDRE.bat --continu --device cuda --tables 768 --lot 2048`. Ces paramètres modifient les lots de la série et restent enregistrés à la reprise. Le changement de taille des lots peut modifier l’apprentissage. Pour garder la configuration actuelle, utilisez simplement `REPRENDRE_EN_CONTINU.bat`.
+
 Le suivi s’ouvre automatiquement dans le navigateur avec les lanceurs Windows de préentraînement, d’entraînement et de reprise. Pour arrêter, cliquez sur **Sauvegarder et arrêter** puis attendez **Arrêté · modèle sauvegardé**. Fermer l’onglet laisse le calcul en cours. Pour le retrouver, lancez `STATISTIQUES.bat`. Le port habituel est 8001, avec choix d’un port libre si ce dernier est occupé. Le serveur automatique se ferme après deux minutes sans consultation.
 
 **L’arène du Jass** affiche les 100 dernières générations par défaut. La courbe violette lisse les mesures face au même bot sur les mêmes distributions. L’écart entre les deux moitiés de la période indique la tendance. Pour vérifier un gain, relancez une évaluation sur de nouvelles distributions. Le dernier duel de sélection compare le candidat au champion en place. Une petite majorité de victoires peut laisser le titre au champion si l’avantage en points reste incertain. G0 demeure dans l’historique. Une donne comprend neuf plis.

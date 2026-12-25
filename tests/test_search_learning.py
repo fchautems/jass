@@ -48,6 +48,13 @@ def test_duel_aggregation_checks_weights_and_distributions(tmp_path):
     b.write_text(json.dumps(dict(row, seed=9)))
     result = report([a, b])
     assert result["paires"] == 2 and result["ecart"] == 5 and result["nous_secondes_par_donne"] == 1.25
+    c = tmp_path / "ref.jsonl"
+    c.write_text(json.dumps(dict(row, seed=9, ecarts=[12, 2], tirages=12)))
+    with pytest.raises(ValueError):
+        report([a, b], [c])
+    c.write_text(c.read_text() + "\n" + json.dumps(dict(row, seed=8, ecarts=[10, -4], tirages=12)))
+    delta = report([a, b], [c])["comparaison"]
+    assert delta["gain_points"] == 0 and delta["gain_score"] == -0.25
 
 
 @pytest.mark.skipif(library() is None, reason="Bibliothèque facultative")

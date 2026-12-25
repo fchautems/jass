@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const fmt = (v,n=0) => Number.isFinite(v) ? v.toLocaleString("fr-FR",{minimumFractionDigits:n,maximumFractionDigits:n}) : "—";
 const sign = v => Number.isFinite(v) ? (v>0?"+":"")+fmt(v,1) : "—";
 const pct = x => Number.isFinite(x) ? fmt(100*x,1)+" %" : "—";
+const stammName = r => safe(({"pimc:roll=strong":"PIMC fort","net:strong":"Réseau fort",net:"Réseau",pimc:"PIMC",heuristic:"Heuristique"})[r.adversaire]||r.adversaire);
 const safe = value => String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const interval = ci => ci ? `[${sign(ci[0])} · ${sign(ci[1])}]` : "Non estimé";
 const time = d => d.toLocaleTimeString("fr-FR");
@@ -196,7 +197,7 @@ function drawRanks(track){
   const last=D.external?.[0];
   $("podium").hidden=!hall.length&&!last;
   $("podium").innerHTML=(hall.length?`<div class="hall"><b>♛ &nbsp; Derniers champions</b>${hall.map(h=>`<span>G${h.generation}</span>`).join("")}</div>`:"")+
-    (last?`<button class="versus" data-view="resultats">Dernier test · Stammtisch &nbsp; <b>${fmt(last.victoires)}/${fmt(last.rencontres)}</b> ↗</button>`:"");
+    (last?`<button class="versus" data-view="resultats">Stammtisch · ${stammName(last)} · ${fmt(last.tirages)} tirages <b>${fmt(last.victoires)}/${fmt(last.rencontres)}</b> ↗</button>`:"");
   if(!points.length)return;
   const rows=points.slice(expand?0:-5).reverse().map(p=>[
     `<b>G${p.generation}</b>${D.best===p.generation?'<span class="tag">Champion</span>':""}`,fmt(p.donnes),pct(p.taux_victoire),
@@ -211,17 +212,15 @@ function drawExternal(){
   const last=D.external?.[0];
   $("stamm").hidden=!last;
   if(!last)return;
-  const names={"pimc:roll=strong":"PIMC fort","net:strong":"Réseau fort",net:"Réseau",pimc:"PIMC",heuristic:"Heuristique"};
-  const rival=r=>safe(names[r.adversaire]||r.adversaire);
   const rows=D.external.map(r=>[
-    `G${r.generation} · ${safe(r.version)} · ${fmt(r.tirages)} tirages`,rival(r),
+    `G${r.generation} · ${safe(r.version)} · ${fmt(r.tirages)} tirages`,stammName(r),
     `${fmt(r.victoires)} / ${fmt(r.rencontres)}`,pct(r.taux_victoire),score(r.ecart),interval(r.ic_points),
     `${fmt(r.nous_secondes_par_donne,2)} / ${fmt(r.stamm_secondes_par_donne,2)} s`,new Date(r.date).toLocaleDateString("fr-CH")
   ]);
   const ci=last.ic_score, enough=ci && last.rencontres>=60 && ci[0]<ci[1];
   const status=!enough?"À confirmer":ci[0]>.5?"Avantage Jass":ci[1]<.5?"Avantage Stammtisch":"Écart incertain";
   $("stamm").innerHTML=`<h2>Défi Stammtisch</h2>
-    <div class="big"><b>${pct(last.taux_victoire)}</b><span>de victoires face à ${rival(last)} · dernier test</span>
+    <div class="big"><b>${pct(last.taux_victoire)}</b><span>de victoires face à ${stammName(last)} · dernier test</span>
     <em class="chip ${status==="Avantage Jass"?"":status==="Avantage Stammtisch"?"bad":"mid"}">${status}</em></div>
     <p>${ci?"Intervalle à 95 % du score, nuls à moitié · "+pct(ci[0])+" à "+pct(ci[1])+". ":""}Mode simple, places inversées, sans annonces ni stöck. Temps par équipe et par donne.</p>`+
     table(["Notre IA","Adversaire","Gagnées","Victoires","Pts / donne","IC 95 % · pts","Nous / eux","Date"],rows);

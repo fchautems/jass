@@ -86,3 +86,7 @@ Validation isolée du noyau étendu dans build/v2-qa. Les essais de transfert po
 ## Contrôles de la distillation
 
 Deux candidats issus de G9368 évalués sur 4 096 donnes, essais et résultats dans V2.md §11. Aucun promu. Les empreintes de last.pt, best.pt, gen-009368.pt et mesures.jsonl de runs/principal correspondent à l'archive originale. Partie complète automatisée dans Edge sur F avec sélection du partenaire G9368 par numéro, V2 à 12 tirages et adversaires best.pt, deux donnes, 134 à 220. La table précise la génération et le niveau de recherche.
+
+## Livraison locale V2.1
+
+Bibliothèque build/v2 recompilée. 93 tests, Ruff et contrôles de la table réussis. Résultats et débit mesuré dans V2.md §12. Pas de preuve que la V2 surpasse Stammtisch PIMC fort à 32 tirages. Autres mesures en cours sur F, .local/stamm/v21-comparaison64-*.jsonl sur les mêmes 384 distributions et .local/stamm/v21-net32-0.jsonl sur les 256 premières distributions du test V1 contre net:strong.

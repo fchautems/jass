@@ -106,7 +106,7 @@ class WebSession:
         if endgame not in (0, 12, 32):
             raise ValueError("Profondeur de recherche invalide")
         search_v2 = int(get("v2", "0"))
-        if search_v2 not in (0, 4, 12, 20, 32):
+        if search_v2 not in (0, 4, 12, 20, 32, 64):
             raise ValueError("Budget de recherche V2 invalide")
         if search_v2:
             from .native import library
@@ -404,7 +404,7 @@ def _settings(session):
         _select("vitesse", "Rythme des coups", {125: "Express", 450: "Rapide", 850: "Normal", 1500: "Lent"}, session.speed),
         _select("v2", "Réseaux · réflexion", {0: "V1 · fin de donne", 4: "V2 · rapide (4 tirages)",
                  12: "V2 · normal (12 tirages)", 20: "V2 · approfondi (20 tirages)",
-                 32: "V2 · long (32 tirages)"}, session.search_v2),
+                 32: "V2 · long (32 tirages)", 64: "V2 · très long (64 tirages)"}, session.search_v2),
         _select("fin", "V1 uniquement · trois derniers plis", {0: "Réseau seul", 12: "Recherche · 12 tirages",
                                                       32: "Recherche · 32 tirages"}, session.endgame),
     ]
