@@ -4,7 +4,7 @@
 
 ## 1. Avant de louer
 
-1. Terminer le lot en cours avec Ctrl+C. Vérifier la présence de `last.pt` dans la série active (`runs/principal` par défaut, puis le dossier désigné dans `runs/actif.json` le cas échéant). Lors d’une imitation interrompue le corpus actif exact est aussi nécessaire.
+1. Terminer le lot en cours avec **Sauvegarder et arrêter**. Arrêter également le perfectionnement auxiliaire s’il tourne. Vérifier la présence de `last.pt` dans la série active (`runs/principal` par défaut, puis le dossier désigné dans `runs/actif.json` le cas échéant). Lors d’une imitation interrompue le corpus actif exact est aussi nécessaire.
 2. Vérifier le coût, le stockage et la durée maximale dans la console. Prévoir une limite d’arrêt chez le fournisseur, indépendante du script. Le temps de création, d’attente et d’envoi consomme déjà du budget.
 3. Simuler l’enveloppe locale. Les valeurs sont des **exemples**, sans valeur de tarif. Remplacer le prix horaire en USD et le budget réellement restant.
 
@@ -57,3 +57,7 @@ Pour une **sauvegarde locale** réversible sans réseau, utiliser des noms neufs
 ```
 
 Testé sur PC avec une vraie sauvegarde et une reprise CPU. La supervision, la demande d’arrêt et les erreurs réseau sont testées avec des substituts locaux. Aucun test sur une machine RunPod réelle ni sur une image Linux n’est revendiqué.
+
+## V2
+
+Le paquet inclut les sources C++ et les états auxiliaires enregistrés dans la série, sous `v2/gen-XXXXXX`. Les fichiers d’essai dans `.local` restent sur le PC. Si le temps disponible pour l’apprentissage atteint 120 secondes après la réserve, le superviseur essaie de compiler le noyau sur le pod avec CMake et un compilateur C++20 déjà installés. Il contrôle ensuite l’encodage sur 48 donnes. La limite de préparation de 45 secondes est déduite du temps disponible. Sans outils ou si la validation échoue, l’apprentissage emploie l’encodeur Python. Ce parcours a été vérifié par simulation du superviseur et par extraction locale du paquet. Aucun pod réel n’a été lancé.

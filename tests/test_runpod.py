@@ -35,13 +35,20 @@ def test_portable_backup_and_no_secrets(tmp_path):
     learn(run, Stop(), deals=8, profiles=PROFILES, parallel=4, generation=8, gate=0)
     for f in (".env", "secret.pem", "donnes.csv", "table.jsonl", "malveillant.pt"):
         (run.folder / f).write_text("DONNEE_PRIVEE")
+    aux = run.folder / "v2/gen-000001"
+    aux.mkdir(parents=True)
+    (aux / "possession.pt").write_bytes(b"modele")
+    (aux / "autre.pt").write_text("DONNEE_PRIVEE")
     out = tmp_path / "deploy.zip"
     transfert.bundle(run.folder, out, deploy=True)
     assert b"DONNEE_PRIVEE" not in out.read_bytes()
     assert not any(k.startswith("donnees/") for k in transfert.verify(out))
+    assert {"src/jass_chibre/fast_features.py", "src/jass_chibre/teacher.py", "native/features.hpp",
+            "native/CMakeLists.txt", "scripts/validate_native.py"} <= transfert.verify(out).keys()
     received = tmp_path / "recu"
     assert transfert.restore(out, received) == run.meta["step"]
     assert not (received / "src").exists()
+    assert (received / "v2/gen-000001/possession.pt").read_bytes() == b"modele"
     second = Run(received, device="cpu")
     assert second.meta["pool"] == run.meta["pool"] and second.optim.state
     learn(second, Stop(), deals=4)
@@ -53,6 +60,29 @@ def test_portable_backup_and_no_secrets(tmp_path):
     with pytest.raises(ValueError):
         transfert.restore(out, tmp_path / "non")
     assert not (tmp_path / "oops").exists()
+
+
+def test_optional_encoder_uses_supervisor_deadline(tmp_path, monkeypatch):
+    from threading import Event
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/CMakeLists.txt").touch()
+    monkeypatch.setattr(pod_job, "ROOT", tmp_path)
+    monkeypatch.setattr(pod_job.shutil, "which", lambda _: "cmake")
+    monkeypatch.setattr(pod_job.time, "monotonic", lambda: 10)
+    calls = []
+
+    def step(cmd, end, cancel):
+        calls.append((cmd, end))
+        return 0
+
+    monkeypatch.setattr(pod_job, "wait_for_training", step)
+    assert not pod_job.prepare_encoder(30, Event())
+    assert not calls
+    assert pod_job.prepare_encoder(150, Event())
+    assert len(calls) == 3 and all(end == 55 for _, end in calls)
+    assert "validate" in calls[-1][0][-1]
+    monkeypatch.setattr(pod_job, "wait_for_training", lambda *args: 2)
+    assert not pod_job.prepare_encoder(150, Event())
 
 
 def test_supervisor_no_real_network(tmp_path, monkeypatch):

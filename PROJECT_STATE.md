@@ -78,3 +78,7 @@ Voir [V2.md](V2.md) pour les huit étapes, les mesures et les commandes. V1 be43
 ## V2.1 · 25 décembre
 
 Voir la section 9 de V2.md. Ajout des lanceurs PERFECTIONNER_V2, EVALUER_V2 et DEFIER_STAMMTISCH. Validation de l'arrêt depuis le navigateur et de la reprise auxiliaire. 88 tests réussis. Le champion reste G9368 et la série principale reste inchangée. L'expérience d'atout moins performante n'est pas utilisée. Une série indépendante de confirmation contre Stammtisch est lancée sur les indices 1000 à 1383 dans .local/stamm/v21-confirmation-{0,1,2}.jsonl.
+
+## Encodage et transfert V2.1
+
+Validation isolée du noyau étendu dans build/v2-qa. Les essais de transfert portable et les 21 tests ciblant l'apprentissage, l'encodeur et le superviseur simulé passent. Recompiler le dossier principal avec COMPILER_V2.bat après la fin des duels qui utilisent la DLL. La copie de la série dans .local/qa-v2-reprise ne sert qu'aux essais.

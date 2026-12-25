@@ -8,16 +8,29 @@ import numpy as np
 
 from jass_chibre.actions import CONTRACTS, apply_action, legal_actions
 from jass_chibre.engine import GameState
+from jass_chibre.fast_features import encode_batch
+from jass_chibre.features import encode
 from jass_chibre.native import flags, library, mask
 from jass_chibre.options import PROFILES
 
 
-def reference(i):
+def reference(i, observations=None):
     r = random.Random(93410000 + i)
     opt = tuple(PROFILES.values())[i % len(PROFILES)]
     d = GameState(opt).start_deal(seed=i)
+    score = (i * 137 % opt.target_score, i * 251 % opt.target_score)
+
+    def observe():
+        v = d.view_for(d.actor, score)
+        legal = legal_actions(v)
+        if observations is not None:
+            observations.append((v, legal))
+        return legal
+
+    observe()
     if opt.chibre and r.randrange(2):
         apply_action(d, 42)
+        observe()
     trump = r.choice(opt.contracts)
     index = CONTRACTS.index(trump)
     apply_action(d, 36 + index)
@@ -32,7 +45,7 @@ def reference(i):
     ]
     out = []
     while not d.finished:
-        legal = legal_actions(d.view_for(d.actor, (0, 0)))
+        legal = observe()
         out.append(sum(1 << x for x in legal))
         act = r.choice(legal)
         inp.append(act)
@@ -45,13 +58,24 @@ def reference(i):
     return inp, out
 
 
-def validate(n):
+def validate(n, features=False):
     dll = library()
     if not dll or n < 1:
         raise RuntimeError("Compiler native/ et fournir un nombre de donnes positif")
     elapsed = 0.0
-    for start in range(0, n, 1024):
-        a, b = zip(*(reference(i) for i in range(start, min(n, start + 1024))), strict=True)
+    decisions = 0
+    block = 32 if features else 1024
+    for start in range(0, n, block):
+        rows = [] if features else None
+        a, b = zip(*(reference(i, rows) for i in range(start, min(n, start + block))), strict=True)
+        if features:
+            actual = encode_batch(rows, native_only=True)
+            expected_arrays = map(np.stack, zip(*(encode(*row) for row in rows), strict=True))
+            for matrix, ref in zip(actual, expected_arrays, strict=True):
+                if not np.array_equal(matrix, ref):
+                    j, k = np.argwhere(matrix != ref)[0]
+                    raise AssertionError((decisions + j, k, matrix[j, k], ref[j, k]))
+            decisions += len(rows)
         inp, expected = np.array(a, np.uint64), np.array(b, np.uint64)
         assert inp.shape == (len(a), 48) and expected.shape == (len(a), 62)
         out = np.zeros_like(expected)
@@ -64,9 +88,13 @@ def validate(n):
         if start % 20480 == 0:
             print(start + len(a), flush=True)
     print(f"{n} donnes identiques, {36 * n} décisions, rejeu C++ seul {elapsed:.3f} s")
+    if features:
+        print(f"{decisions} vues et masques identiques, enchères comprises")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--donnes", type=int, default=100000)
-    validate(parser.parse_args().donnes)
+    parser.add_argument("--encodage", action="store_true")
+    args = parser.parse_args()
+    validate(args.donnes, args.encodage)

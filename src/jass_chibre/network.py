@@ -75,6 +75,11 @@ def tensors(x, mask, device):
 def predict(model, observations, device="cpu", rng=None, *, actions_only=False):
     """Un seul passage par lot, échantillonnage reproductible indépendant du GPU."""
     x, masks = map(np.stack, zip(*observations, strict=False))
+    return predict_arrays(model, x, masks, device, rng, actions_only=actions_only)
+
+
+@torch.inference_mode()
+def predict_arrays(model, x, masks, device="cpu", rng=None, *, actions_only=False):
     logits, values = model(*tensors(x, masks, device))
     if actions_only and rng is None:
         return logits.argmax(dim=1).cpu().numpy(), None, None

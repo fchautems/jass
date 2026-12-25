@@ -6,6 +6,7 @@ import pytest
 from jass_chibre.actions import CARD_ID, CARDS, apply_action, legal_actions
 from jass_chibre.endgame import distributions, values
 from jass_chibre.engine import GameState
+from jass_chibre.fast_features import encoder
 from jass_chibre.native import library, mask
 from jass_chibre.options import PROFILES
 from jass_chibre.search import allocations, exact, sample
@@ -100,4 +101,26 @@ def test_solver():
 def test_replay():
     from scripts.validate_native import validate
 
-    validate(120)
+    validate(120, features=encoder() is not None)
+
+
+@pytest.mark.skipif(encoder() is None, reason="Encodeur C++ facultatif")
+def test_identical_learning_batch(tmp_path, monkeypatch):
+    import torch
+
+    from jass_chibre.checkpoints import Run, Stop
+    from jass_chibre.learning import learn
+
+    def train(name):
+        run = Run(tmp_path / name, device="cpu", seed=609, hidden=32)
+        learn(run, Stop(), profiles=PROFILES, deals=36, parallel=12, stage=6, gate=0)
+        return run
+
+    monkeypatch.setenv("JASS_ENCODE_PYTHON", "1")
+    reference = train("python")
+    monkeypatch.delenv("JASS_ENCODE_PYTHON")
+    fast = train("cpp")
+    assert reference.meta["lanes"] == fast.meta["lanes"]
+    assert reference.meta["step"] == fast.meta["step"]
+    for a, b in zip(reference.model.parameters(), fast.model.parameters(), strict=True):
+        assert torch.equal(a, b)

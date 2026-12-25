@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,6 +67,27 @@ def wait_for_training(cmd, end, cancel, clock=time.monotonic):
     return proc.returncode
 
 
+def prepare_encoder(end, cancel):
+    """Compilation facultative dans le délai du superviseur, sans téléchargement."""
+    if not (ROOT / "native/CMakeLists.txt").exists() or not shutil.which("cmake"):
+        return False
+    deadline = min(end - 30, time.monotonic() + 45)
+    for cmd in (
+        ["cmake", "-S", "native", "-B", "build/v2", "-DCMAKE_BUILD_TYPE=Release"],
+        ["cmake", "--build", "build/v2", "--config", "Release"],
+        [sys.executable, "-c", "import sys; sys.path[:0]=['src','scripts']; "
+         "from validate_native import validate; validate(48,True)"],
+    ):
+        if cancel.is_set() or time.monotonic() >= deadline:
+            return False
+        try:
+            if wait_for_training(cmd, deadline, cancel):
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def supervise(args):
     pod = args.pod
     if pod != os.environ.get("RUNPOD_POD_ID") or not re.fullmatch("[a-zA-Z0-9-]+", pod):
@@ -96,14 +118,19 @@ def supervise(args):
     signal.signal(signal.SIGINT, lambda *_: cancel.set())
     code = 1
     try:
-        import shutil
         if not os.environ.get("RUNPOD_API_KEY") and not shutil.which("runpodctl"):
             raise RuntimeError("Aucun mécanisme d’arrêt sur ce pod")
         duration = limit - RESERVE
+        if duration >= 120 and (ROOT / "native/CMakeLists.txt").exists():
+            if not prepare_encoder(end - RESERVE, cancel):
+                os.environ["JASS_ENCODE_PYTHON"] = "1"
+                print("Encodeur Python conservé.", flush=True)
+            duration = max(1, int(end - RESERVE - time.monotonic()))
         print("Plafond estimé", limit, "s, apprentissage", duration, "s, marge", RESERVE, "s", flush=True)
         cmd = [sys.executable, "-u", "jass.py", "reprendre", "--device", "cuda",
                "--workers", str(args.workers), "--secondes", str(duration), "--sauvegarde", "20"]
-        code = wait_for_training(cmd, end - RESERVE + 5, cancel)
+        if not cancel.is_set() and time.monotonic() < end - RESERVE:
+            code = wait_for_training(cmd, end - RESERVE + 5, cancel)
         archive = ROOT / "retour.zip"
         digest = bundle(ROOT / "runs/principal", archive)
         (ROOT / "pret.json").write_text(json.dumps({"sha256": digest, "code": code}), encoding="utf-8")

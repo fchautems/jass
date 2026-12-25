@@ -12,9 +12,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = re.compile(r"(?:last|best|gen-[0-9]{6,}|avant-rl|imitation(?:-best)?)\.pt|mesures\.jsonl")
-APPLICATION = ("jass.py", "pyproject.toml", "scripts/transfert.py", "scripts/pod_job.py")
+APPLICATION = ("jass.py", "pyproject.toml", "scripts/transfert.py", "scripts/pod_job.py",
+               "native/CMakeLists.txt", "native/jass.cpp", "native/features.hpp", "scripts/validate_native.py")
+AUXILIARY = re.compile(r"v2/gen-[0-9]{6,}/(?:(?:auxiliaire|possession|candidat)\.pt|mesures\.jsonl)")
 MODULES = ("__init__.py", "actions.py", "arena.py", "bots.py", "checkpoints.py", "cli.py", "dashboard.py",
            "dashboard.html", "dashboard.css", "dashboard.js",
+           "contracts.py", "fast_features.py", "hardware.py", "native.py", "search.py", "teacher.py",
            "dataset.py", "endgame.py", "engine.py", "evaluation.py", "features.py", "imitation.py", "learning.py", "model.py",
            "network.py", "options.py", "records.py", "rules.py", "series.py", "sources.py", "table.css", "validation.py", "webapp.py")
 PREFIX = "runs/principal/"
@@ -31,6 +34,15 @@ def bundle(run, output, *, deploy=False, corpus=None):
         raise ValueError("Il faut une sauvegarde last.pt pour ce transfert")
     output.parent.mkdir(parents=True, exist_ok=True)
     files = {PREFIX + p.name: p for p in run.iterdir() if WEIGHTS.fullmatch(p.name)}
+    aux = run / "v2"
+    if aux.is_dir() and not aux.is_symlink():
+        for directory in aux.glob("gen-*"):
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            for path in directory.iterdir():
+                name = path.relative_to(run).as_posix()
+                if AUXILIARY.fullmatch(name):
+                    files[PREFIX + name] = path
     if deploy:
         for name in (*APPLICATION, *("src/jass_chibre/" + module for module in MODULES)):
             files[name] = ROOT / name
@@ -99,7 +111,8 @@ def restore(path, dest):
         with zipfile.ZipFile(path) as archive:
             for name in index:
                 base = name.removeprefix(PREFIX)
-                if name.startswith(PREFIX) and WEIGHTS.fullmatch(base):
+                if name.startswith(PREFIX) and (WEIGHTS.fullmatch(base) or AUXILIARY.fullmatch(base)):
+                    (folder / base).parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(name) as f, (folder / base).open("wb") as out:
                         shutil.copyfileobj(f, out)
         from jass_chibre.network import load_model, read_state

@@ -10,8 +10,8 @@ import numpy as np
 from .actions import apply_action, legal_actions
 from .bots import BOT_NAMES, bot_action
 from .engine import GameState
-from .features import encode
-from .network import predict
+from .fast_features import encode_batch
+from .network import predict_arrays
 from .options import GameOptions
 
 LEARNER = "apprenant"
@@ -55,14 +55,15 @@ def play_batch(tables, models, device, rng=None, endgame=0, v2=0):
             elif who in BOT_NAMES:
                 apply_action(t.deal, bot_action(view, who, t.rng, legal))
             else:
-                pending[who].append((t, seat, encode(view, legal), view))
+                pending[who].append((t, seat, legal, view))
         for who, batch in pending.items():
             training = who == LEARNER
-            actions, logp, values = predict(models[who], [item[2] for item in batch], device,
-                                             rng=rng if training else None, actions_only=not training)
-            for i, (t, seat, obs, public) in enumerate(batch):
+            x, masks = encode_batch([(public, moves) for _, _, moves, public in batch])
+            actions, logp, values = predict_arrays(models[who], x, masks, device,
+                                                    rng=rng if training else None, actions_only=not training)
+            for i, (t, seat, _, public) in enumerate(batch):
                 if training:
-                    t.moves.append((seat % 2, *obs, int(actions[i]), logp[i], values[i]))
+                    t.moves.append((seat % 2, x[i], masks[i], int(actions[i]), logp[i], values[i]))
                 action = int(actions[i])
                 if v2 and who == "candidat":
                     from .search import refine

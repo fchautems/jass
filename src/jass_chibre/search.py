@@ -9,6 +9,7 @@ import numpy as np
 from .actions import BID, CARD_ID, CARDS, CONTRACTS, PASS, apply_action, legal_actions
 from .endgame import distributions, improve
 from .engine import DealState
+from .fast_features import encode_batch
 from .features import encode
 from .native import flags, library, mask
 from .rules import detect_announcements, legal_cards
@@ -186,14 +187,14 @@ def replay(v, worlds, model, likelihood=None):
                 obs = d.view_for(d.actor, v.score)
                 legal = legal_actions(obs)
                 if len(legal) > 1:
-                    observations.append(encode(obs, legal))
+                    observations.append((obs, legal))
                     indices.append((j, act))
             apply_action(d, act)
         games.append(d)
     weights = np.zeros(len(games))
     if observations:
         with torch.inference_mode():
-            x, m = map(np.stack, zip(*observations, strict=True))
+            x, m = encode_batch(observations)
             logits, _ = model(*tensors(x, m, next(model.parameters()).device))
             lp = logits.log_softmax(1).cpu().numpy()
         for i, (j, act) in enumerate(indices):
@@ -211,7 +212,7 @@ def replay(v, worlds, model, likelihood=None):
 
 
 def rollout(v, games, actions, model, threads):
-    from .network import predict
+    from .network import predict_arrays
 
     batch = []
     for game in games:
@@ -233,8 +234,9 @@ def rollout(v, games, actions, model, threads):
             apply_action(d, act)
             batch.append(d)
     while len(batch[0].completed_tricks) < 4:
-        obs = [encode(d.view_for(d.actor, v.score)) for d in batch]
-        chosen = predict(model, obs, next(model.parameters()).device, actions_only=True)[0]
+        views = [d.view_for(d.actor, v.score) for d in batch]
+        x, masks = encode_batch([(obs, legal_actions(obs)) for obs in views])
+        chosen = predict_arrays(model, x, masks, next(model.parameters()).device, actions_only=True)[0]
         for d, a in zip(batch, chosen, strict=True):
             apply_action(d, int(a))
     rows = [([mask(d.hands[s]) for s in range(4)], [*position(d.view_for(d.actor, v.score)), -1]) for d in batch]

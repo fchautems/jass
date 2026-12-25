@@ -227,3 +227,5 @@ API void solve_v2(const Mask* hands,const int* args,int* result,int n,int thread
         result[i]=gain+solve(p,r,-1000000,1000000,cache);
     }
 }
+
+#include "features.hpp"
